@@ -1292,6 +1292,8 @@ static int8_t nvt_ts_check_chip_ver_trim(uint32_t chip_ver_trim_addr)
 
 			if (found_nvt_chip) {
 				NVT_LOG("This is NVT touch IC\n");
+				strncpy(ts->trimid, trim_id_table[list].name, NVT_TRIMID_LEN);
+				ts->trimid[NVT_TRIMID_LEN] = '\0';
 				ts->mmap = trim_id_table[list].mmap;
 				ret = 0;
 				goto out;

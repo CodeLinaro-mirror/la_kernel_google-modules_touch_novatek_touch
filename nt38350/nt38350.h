@@ -72,6 +72,7 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #define NVT_TOUCH_SUPPORT_HW_RST 0
 
 //---Customerized func.---
+#define GOOGLE_TOUCH_EXT_PROC 1
 #define NVT_TOUCH_PROC 1
 #define NVT_TOUCH_EXT_PROC 1
 #define NVT_TOUCH_EXT_PROC_INIT 0
@@ -108,6 +109,8 @@ struct nvt_ts_touch_stats {
 	unsigned long last; // Time of last touch in jiffies
 	uint32_t count; // Number of events in cluster
 };
+
+#define NVT_TRIMID_LEN 9
 
 struct nvt_ts_data {
 	struct i2c_client *client;
@@ -149,6 +152,7 @@ struct nvt_ts_data {
 	struct mutex xbuf_lock;
 	bool irq_enabled;
 	bool idle_mode;
+	char trimid[NVT_TRIMID_LEN+1];
 };
 
 #if NVT_TOUCH_PROC
