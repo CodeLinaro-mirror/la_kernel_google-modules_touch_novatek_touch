@@ -2,6 +2,16 @@
 # Makefile for the Novatek NT38350 touchscreen driver.
 #
 
-# Each configuration option enables a list of files.
+default: all
 
-obj-$(CONFIG_TOUCHSCREEN_NT38350) += nt38350.o nt38350_fw_update.o nt38350_ext_proc.o nt38350_mp_ctrlram.o
+KBUILD_OPTIONS += CONFIG_TOUCHSCREEN_NT38350=m
+
+all:
+	$(MAKE) -C $(KERNEL_SRC) M=$(M) modules $(KBUILD_OPTIONS)
+
+modules_install:
+	$(MAKE) INSTALL_MOD_STRIP=1 M=$(M) -C $(KERNEL_SRC) modules_install
+
+clean::
+	rm -f *.o *.ko *.mod.c *.mod.o *~ .*.cmd Module.symvers
+	rm -rf .tmp_versions
