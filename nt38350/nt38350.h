@@ -28,6 +28,7 @@
 #include "nt38350_mem_map.h"
 
 #define NVT_DEBUG 1
+#define CONFIG_OF 1
 
 //---GPIO number---
 #define NVTTOUCH_RST_PIN 980
@@ -162,6 +163,7 @@ extern int32_t nvt_get_fw_info(void);
 extern int32_t nvt_clear_fw_status(void);
 extern int32_t nvt_check_fw_status(void);
 extern int32_t nvt_set_page(uint16_t i2c_addr, uint32_t addr);
+extern int32_t nvt_chip_id_info(uint8_t proc_chip_id[]);
 #if NVT_TOUCH_ESD_PROTECT
 extern void nvt_esd_check_enable(uint8_t enable);
 #endif /* #if NVT_TOUCH_ESD_PROTECT */

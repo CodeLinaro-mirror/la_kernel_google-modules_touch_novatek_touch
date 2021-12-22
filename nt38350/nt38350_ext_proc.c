@@ -24,6 +24,7 @@
 #define NVT_BASELINE "nvt_baseline"
 #define NVT_RAW "nvt_raw"
 #define NVT_DIFF "nvt_diff"
+#define NVT_CHIP_ID "nvt_chip_id"
 
 #define BUS_TRANSFER_LENGTH  64
 
@@ -35,11 +36,13 @@
 
 static uint8_t xdata_tmp[2048] = {0};
 static int32_t xdata[2048] = {0};
+static uint8_t proc_chip_id[8] = {0};
 
 static struct proc_dir_entry *NVT_proc_fw_version_entry;
 static struct proc_dir_entry *NVT_proc_baseline_entry;
 static struct proc_dir_entry *NVT_proc_raw_entry;
 static struct proc_dir_entry *NVT_proc_diff_entry;
+static struct proc_dir_entry *NVT_proc_chip_id_entry;
 
 /*******************************************************
 Description:
@@ -188,6 +191,20 @@ static int32_t c_fw_version_show(struct seq_file *m, void *v)
 	return 0;
 }
 
+
+/*******************************************************
+Description:
+	Novatek touchscreen chip id show function.
+
+return:
+	Executive outcomes. 0---succeed.
+*******************************************************/
+static int32_t c_chip_id_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "chip_id=[0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X]\n", proc_chip_id[1], proc_chip_id[2], proc_chip_id[3], proc_chip_id[4], proc_chip_id[5], proc_chip_id[6]);
+	return 0;
+}
+
 /*******************************************************
 Description:
 	Novatek touchscreen xdata sequence print show
@@ -276,6 +293,13 @@ const struct seq_operations nvt_seq_ops = {
 	.show   = c_show
 };
 
+const struct seq_operations nvt_chip_id_seq_ops = {
+	.start  = c_start,
+	.next   = c_next,
+	.stop   = c_stop,
+	.show   = c_chip_id_show
+};
+
 /*******************************************************
 Description:
 	Novatek touchscreen /proc/nvt_fw_version open
@@ -316,6 +340,46 @@ static const struct file_operations nvt_fw_version_fops = {
 	.release = seq_release,
 };
 
+/*******************************************************
+Description:
+	Novatek touchscreen /proc/nvt_chip_id open
+	function.
+
+return:
+	n.a.
+*******************************************************/
+static int32_t nvt_chip_id_open(struct inode *inode, struct file *file)
+{
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+	NVT_LOG("++\n");
+
+#if NVT_TOUCH_ESD_PROTECT
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	//if (nvt_get_fw_info()) {
+	if (nvt_chip_id_info(proc_chip_id)) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+
+	return seq_open(file, &nvt_chip_id_seq_ops);
+}
+
+static const struct file_operations nvt_chip_id_fops = {
+	.owner = THIS_MODULE,
+	.open = nvt_chip_id_open,
+	.read = seq_read,
+	.llseek = seq_lseek,
+	.release = seq_release,
+};
 /*******************************************************
 Description:
 	Novatek touchscreen /proc/nvt_baseline open function.
@@ -529,6 +593,13 @@ int32_t nvt_extra_proc_init(void)
 		NVT_LOG("create proc/%s Succeeded!\n", NVT_DIFF);
 	}
 
+	NVT_proc_chip_id_entry = proc_create(NVT_CHIP_ID, 0444, NULL,&nvt_chip_id_fops);
+	if (NVT_proc_chip_id_entry == NULL) {
+		NVT_ERR("create proc/%s Failed!\n", NVT_CHIP_ID);
+		return -ENOMEM;
+	} else {
+		NVT_LOG("create proc/%s Succeeded!\n", NVT_CHIP_ID);
+	}
 	return 0;
 }
 
@@ -564,6 +635,12 @@ void nvt_extra_proc_deinit(void)
 		remove_proc_entry(NVT_DIFF, NULL);
 		NVT_proc_diff_entry = NULL;
 		NVT_LOG("Removed /proc/%s\n", NVT_DIFF);
+	}
+
+	if (NVT_proc_chip_id_entry != NULL) {
+		remove_proc_entry(NVT_CHIP_ID, NULL);
+		NVT_proc_chip_id_entry = NULL;
+		NVT_LOG("Removed /proc/%s\n", NVT_CHIP_ID);
 	}
 }
 #endif

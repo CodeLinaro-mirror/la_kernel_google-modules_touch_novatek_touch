@@ -105,6 +105,7 @@ const uint16_t gesture_key_array[] = {
 #endif
 
 static uint8_t bTouchIsAwake = 0;
+static uint8_t chip_id[8] = {0};
 
 /*******************************************************
 Description:
@@ -390,6 +391,21 @@ int32_t nvt_check_fw_reset_state(RST_COMPLETE_STATE check_reset_state)
 	}
 
 	return ret;
+}
+
+int32_t nvt_chip_id_info(uint8_t proc_chip_id[])
+{
+	uint32_t i;
+
+	for(i=0;i<8;i++)
+	{
+		proc_chip_id[i] = chip_id[i];
+	}
+
+	NVT_LOG("nvt_chip_id_info chip id[1]=0x%02X, id[2]=0x%02X, id[3]=0x%02X, id[4]=0x%02X, id[5]=0x%02X, id[6]=0x%02X\n",
+	chip_id[1], chip_id[2], chip_id[3], chip_id[4], chip_id[5], chip_id[6]);
+
+	return 0;
 }
 
 /*******************************************************
@@ -1131,6 +1147,13 @@ static int8_t nvt_ts_check_chip_ver_trim(uint32_t chip_ver_trim_addr)
 			buf[1], buf[2], buf[3], buf[4], buf[5], buf[6]);
 
 		//---Stop CRC check to prevent IC auto reboot---
+		for (i = 0; i < 8; i++) {
+			chip_id[i] = buf[i];
+		}
+		NVT_LOG("chip id[1]=0x%02X, id[2]=0x%02X, id[3]=0x%02X, id[4]=0x%02X, id[5]=0x%02X, id[6]=0x%02X\n",
+			chip_id[1], chip_id[2], chip_id[3], chip_id[4], chip_id[5], chip_id[6]);
+
+		//---Stop CRC check to prevent IC auto reboot---
 		if ((buf[1] == 0xFC) ||
 			((buf[1] == 0xFF) && (buf[2] == 0xFF) && (buf[3] == 0xFF))) {
 			nvt_stop_crc_reboot();
@@ -1228,7 +1251,7 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	}
 #endif
 
-	NVT_LOG("start\n");
+	NVT_LOG("nvt_ts_probe start\n");
 
 	ts = (struct nvt_ts_data *)kzalloc(sizeof(struct nvt_ts_data), GFP_KERNEL);
 	if (ts == NULL) {
@@ -1245,7 +1268,7 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 
 	ts->client = client;
 	i2c_set_clientdata(client, ts);
-
+	NVT_LOG("nvt_ts_probe parse dt line = %d\n",__LINE__);
 	//---parse dts---
 	nvt_parse_dt(&client->dev);
 
@@ -1972,15 +1995,15 @@ static int32_t __init nvt_driver_init(void)
 {
 	int32_t ret = 0;
 
-	NVT_LOG("start\n");
+	NVT_LOG("nvt start\n");
 	//---add i2c driver---
 	ret = i2c_add_driver(&nvt_i2c_driver);
 	if (ret) {
-		NVT_ERR("failed to add i2c driver");
+		NVT_ERR("nvt failed to add i2c driver");
 		goto err_driver;
 	}
 
-	NVT_LOG("finished\n");
+	NVT_LOG("nvt finished\n");
 
 err_driver:
 	return ret;
