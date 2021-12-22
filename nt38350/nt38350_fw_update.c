@@ -988,6 +988,7 @@ void Boot_Update_Firmware(struct work_struct *work)
 	char firmware_name[256] = "";
 	sprintf(firmware_name, BOOT_UPDATE_FIRMWARE_NAME);
 
+	NVT_LOG("Enter Boot_Update_Firmware\n");
 	// request bin file in "/etc/firmware"
 	ret = update_firmware_request(firmware_name);
 	if (ret) {
@@ -1027,5 +1028,6 @@ void Boot_Update_Firmware(struct work_struct *work)
 	mutex_unlock(&ts->lock);
 
 	update_firmware_release();
+	NVT_LOG("Boot_Update_Firmware release\n");
 }
 #endif /* BOOT_UPDATE_FIRMWARE */
