@@ -1567,6 +1567,7 @@ return:
 *******************************************************/
 int32_t nvt_mp_proc_init(void)
 {
+#if NVT_TOUCH_MP_PROC_INIT
 	NVT_proc_selftest_entry = proc_create("nvt_selftest", 0444, NULL, &nvt_selftest_fops);
 	if (NVT_proc_selftest_entry == NULL) {
 		NVT_ERR("create /proc/nvt_selftest Failed!\n");
@@ -1581,6 +1582,16 @@ int32_t nvt_mp_proc_init(void)
 		}
 		return 0;
 	}
+#else
+	if(nvt_mp_buffer_init()) {
+		NVT_ERR("Allocate mp memory failed\n");
+		return -1;
+	}
+	else {
+		NVT_LOG("cnvt_mp_proc_init Succeeded!\n");
+	}
+	return 0;
+#endif
 }
 
 /*******************************************************
@@ -1601,4 +1612,278 @@ void nvt_mp_proc_deinit(void)
 		NVT_LOG("Removed /proc/%s\n", "nvt_selftest");
 	}
 }
+
+/* sysfs */
+#if NVT_TOUCH_MP_SYSFS
+static int32_t nvt_mp_sysfs_printf(char *buf, const char *fmt)
+{
+	int32_t ret = 0;
+
+	printk("%s", fmt);
+	ret = sprintf(buf, fmt);
+
+	return ret;
+}
+
+static int32_t print_sysfs_selftest_result(char *buf, int32_t TestResult, uint8_t RecordResult[], int32_t rawdata[], uint8_t x_len, uint8_t y_len)
+{
+	int32_t ret = 0;
+
+	switch (TestResult) {
+		case 0:
+			ret += nvt_mp_sysfs_printf(buf+ret, " PASS!\n");
+			break;
+
+		case 1:
+			ret += nvt_mp_sysfs_printf(buf+ret, " ERROR! Read Data FAIL!\n");
+			break;
+
+		case -1:
+			ret += nvt_mp_sysfs_printf(buf+ret, " FAIL!\n");
+			break;
+	}
+
+	return ret;
+}
+
+static int32_t nvt_show_selftest(char *buf)
+{
+	int32_t ret = 0;
+	char str[32];
+
+	NVT_LOG("++\n");
+
+	sprintf(str, "FW Version: %d\n", fw_ver);
+	ret += nvt_mp_sysfs_printf(buf+ret, str);
+
+	ret += nvt_mp_sysfs_printf(buf+ret, "Short Test");
+	ret += print_sysfs_selftest_result(buf+ret, TestResult_Short,
+			RecordResult_Short, RawData_Short, X_Channel, Y_Channel);
+
+	ret += nvt_mp_sysfs_printf(buf+ret, "Open Test");
+	ret += print_sysfs_selftest_result(buf+ret, TestResult_Open,
+			RecordResult_Open, RawData_Open, X_Channel, Y_Channel);
+
+	ret += nvt_mp_sysfs_printf(buf+ret, "FW Rawdata Test");
+	ret += print_sysfs_selftest_result(buf+ret, TestResult_FW_Rawdata,
+			RecordResult_FW_Rawdata, RawData_FW_Rawdata, X_Channel, Y_Channel);
+
+	ret += nvt_mp_sysfs_printf(buf+ret, "FW CC Test");
+	ret += print_sysfs_selftest_result(buf+ret, TestResult_FW_CC,
+			RecordResult_FW_CC, RawData_FW_CC, X_Channel, Y_Channel);
+
+	ret += nvt_mp_sysfs_printf(buf+ret, "Noise Test");
+	if ((TestResult_Noise == 0) || (TestResult_Noise == 1)) {
+		ret += print_sysfs_selftest_result(buf+ret, TestResult_FW_DiffMax,
+				RecordResult_FW_DiffMax, RawData_Diff_Max, X_Channel, Y_Channel);
+	} else { // TestResult_Noise is -1
+		ret += nvt_mp_sysfs_printf(buf+ret, " FAIL!\n");
+
+		if (TestResult_FW_DiffMax == -1) {
+			ret += nvt_mp_sysfs_printf(buf+ret, "FW Diff Max");
+			ret += print_sysfs_selftest_result(buf+ret, TestResult_FW_DiffMax,
+					RecordResult_FW_DiffMax, RawData_Diff_Max, X_Channel, Y_Channel);
+		}
+		if (TestResult_FW_DiffMin == -1) {
+			ret += nvt_mp_sysfs_printf(buf+ret, "FW Diff Min");
+			ret += print_sysfs_selftest_result(buf+ret, TestResult_FW_DiffMin,
+					RecordResult_FW_DiffMin, RawData_Diff_Min, X_Channel, Y_Channel);
+		}
+	}
+
+	nvt_mp_test_result_printed = 1;
+
+	NVT_LOG("--\n");
+
+    return ret;
+}
+
+static ssize_t nvt_selftest_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct device_node *np = ts->client->dev.of_node;
+	unsigned char mpcriteria[32] = {0};	//novatek-mp-criteria-default
+	int32_t ret = 0;
+
+	TestResult_Short = 0;
+	TestResult_Open = 0;
+	TestResult_FW_Rawdata = 0;
+	TestResult_FW_CC = 0;
+	TestResult_Noise = 0;
+	TestResult_FW_DiffMax = 0;
+	TestResult_FW_DiffMin = 0;
+
+	NVT_LOG("++\n");
+
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+#if NVT_TOUCH_ESD_PROTECT
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	if (nvt_get_fw_info()) {
+		mutex_unlock(&ts->lock);
+		NVT_ERR("get fw info failed!\n");
+		return -EAGAIN;
+	}
+
+	fw_ver = ts->fw_ver;
+
+	/* Parsing criteria from dts */
+	if(of_property_read_bool(np, "novatek,mp-support-dt")) {
+		/*
+		 * Parsing Criteria by Novatek PID
+		 * The string rule is "novatek-mp-criteria-<nvt_pid>"
+		 * nvt_pid is 2 bytes (show hex).
+		 *
+		 * Ex. nvt_pid = 500A
+		 *     mpcriteria = "novatek-mp-criteria-500A"
+		 */
+		snprintf(mpcriteria, PAGE_SIZE, "novatek-mp-criteria-%04X", ts->nvt_pid);
+
+		if (nvt_mp_parse_dt(np, mpcriteria)) {
+			mutex_unlock(&ts->lock);
+			NVT_ERR("mp parse device tree failed!\n");
+			return -EINVAL;
+		}
+	} else {
+		NVT_LOG("Not found novatek,mp-support-dt, use default setting\n");
+		//---Print Test Criteria---
+		nvt_print_criteria();
+	}
+
+	if (nvt_check_fw_reset_state(RESET_STATE_REK)) {
+		mutex_unlock(&ts->lock);
+		NVT_ERR("check fw reset state failed!\n");
+		return -EAGAIN;
+	}
+
+	if (nvt_switch_FreqHopEnDis(FREQ_HOP_DISABLE)) {
+		mutex_unlock(&ts->lock);
+		NVT_ERR("switch frequency hopping disable failed!\n");
+		return -EAGAIN;
+	}
+
+	if (nvt_check_fw_reset_state(RESET_STATE_NORMAL_RUN)) {
+		mutex_unlock(&ts->lock);
+		NVT_ERR("check fw reset state failed!\n");
+		return -EAGAIN;
+	}
+
+	msleep(100);
+
+	//---Enter Test Mode---
+	if (nvt_clear_fw_status()) {
+		mutex_unlock(&ts->lock);
+		NVT_ERR("clear fw status failed!\n");
+		return -EAGAIN;
+	}
+
+	nvt_change_mode(MP_MODE_CC);
+
+	if (nvt_check_fw_status()) {
+		mutex_unlock(&ts->lock);
+		NVT_ERR("check fw status failed!\n");
+		return -EAGAIN;
+	}
+
+	//---FW Rawdata Test---
+	if (nvt_read_baseline(RawData_FW_Rawdata) != 0) {
+		TestResult_FW_Rawdata = 1;
+	} else {
+		TestResult_FW_Rawdata = RawDataTest_SinglePoint_Sub(RawData_FW_Rawdata, RecordResult_FW_Rawdata, X_Channel, Y_Channel,
+												PS_Config_Lmt_FW_Rawdata_P, PS_Config_Lmt_FW_Rawdata_N);
+	}
+	if (nvt_read_CC(RawData_FW_CC) != 0) {
+		TestResult_FW_CC = 1;
+	} else {
+		TestResult_FW_CC = RawDataTest_SinglePoint_Sub(RawData_FW_CC, RecordResult_FW_CC, X_Channel, Y_Channel,
+											PS_Config_Lmt_FW_CC_P, PS_Config_Lmt_FW_CC_N);
+	}
+
+	//---Leave Test Mode---
+	nvt_change_mode(NORMAL_MODE);
+
+	//---Noise Test---
+	if (nvt_read_fw_noise(RawData_Diff) != 0) {
+		TestResult_Noise = 1;	// 1: ERROR
+		TestResult_FW_DiffMax = 1;
+		TestResult_FW_DiffMin = 1;
+	} else {
+		TestResult_FW_DiffMax = RawDataTest_SinglePoint_Sub(RawData_Diff_Max, RecordResult_FW_DiffMax, X_Channel, Y_Channel,
+											PS_Config_Lmt_FW_Diff_P, PS_Config_Lmt_FW_Diff_N);
+
+		TestResult_FW_DiffMin = RawDataTest_SinglePoint_Sub(RawData_Diff_Min, RecordResult_FW_DiffMin, X_Channel, Y_Channel,
+											PS_Config_Lmt_FW_Diff_P, PS_Config_Lmt_FW_Diff_N);
+
+		if ((TestResult_FW_DiffMax == -1) || (TestResult_FW_DiffMin == -1))
+			TestResult_Noise = -1;
+		else
+			TestResult_Noise = 0;
+	}
+
+	//--Short Test---
+	if (nvt_read_fw_short(RawData_Short) != 0) {
+		TestResult_Short = 1; // 1:ERROR
+	} else {
+		//---Self Test Check --- // 0:PASS, -1:FAIL
+		TestResult_Short = RawDataTest_SinglePoint_Sub(RawData_Short, RecordResult_Short, X_Channel, Y_Channel,
+										PS_Config_Lmt_Short_Rawdata_P, PS_Config_Lmt_Short_Rawdata_N);
+	}
+
+	//---Open Test---
+	if (nvt_read_fw_open(RawData_Open) != 0) {
+		TestResult_Open = 1;    // 1:ERROR
+	} else {
+		//---Self Test Check --- // 0:PASS, -1:FAIL
+		TestResult_Open = RawDataTest_SinglePoint_Sub(RawData_Open, RecordResult_Open, X_Channel, Y_Channel,
+											PS_Config_Lmt_Open_Rawdata_P, PS_Config_Lmt_Open_Rawdata_N);
+	}
+
+	//---Reset IC---
+	nvt_bootloader_reset();
+
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+
+	nvt_mp_test_result_printed = 0;
+
+	ret = nvt_show_selftest(buf);
+
+	return ret;
+}
+
+static DEVICE_ATTR(nvt_selftest, S_IRUGO, nvt_selftest_show, NULL);
+
+static struct attribute *nvt_ts_mp_attributes[] = {
+	&dev_attr_nvt_selftest.attr,
+	NULL
+};
+
+static struct attribute_group nvt_ts_mp_attribute_group = {
+	.attrs = nvt_ts_mp_attributes,
+};
+
+int32_t nvt_touch_mp_sysfs_init(void)
+{
+	int32_t ret = 0;
+
+	ret = sysfs_create_group(&ts->input_dev->dev.kobj, &nvt_ts_mp_attribute_group);
+	if (ret != 0) {
+		NVT_ERR("sysfs create group failed. ret=%d\n", ret);
+		goto exit_nvt_touch_sysfs_init;
+	}
+
+exit_nvt_touch_sysfs_init:
+	return ret;
+}
+
+void nvt_touch_mp_sysfs_deinit(void)
+{
+	sysfs_remove_group(&ts->input_dev->dev.kobj, &nvt_ts_mp_attribute_group);
+}
+#endif
 #endif /* #if NVT_TOUCH_MP */

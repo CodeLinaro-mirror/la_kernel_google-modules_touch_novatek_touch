@@ -36,7 +36,7 @@
 
 static uint8_t xdata_tmp[2048] = {0};
 static int32_t xdata[2048] = {0};
-static uint8_t proc_chip_id[8] = {0};
+static uint8_t chip_id[8] = {0};
 
 static struct proc_dir_entry *NVT_proc_fw_version_entry;
 static struct proc_dir_entry *NVT_proc_baseline_entry;
@@ -201,7 +201,7 @@ return:
 *******************************************************/
 static int32_t c_chip_id_show(struct seq_file *m, void *v)
 {
-	seq_printf(m, "chip_id=[0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X]\n", proc_chip_id[1], proc_chip_id[2], proc_chip_id[3], proc_chip_id[4], proc_chip_id[5], proc_chip_id[6]);
+	seq_printf(m, "chip_id=[0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X]\n", chip_id[1], chip_id[2], chip_id[3], chip_id[4], chip_id[5], chip_id[6]);
 	return 0;
 }
 
@@ -360,8 +360,7 @@ static int32_t nvt_chip_id_open(struct inode *inode, struct file *file)
 	nvt_esd_check_enable(false);
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 
-	//if (nvt_get_fw_info()) {
-	if (nvt_chip_id_info(proc_chip_id)) {
+	if (nvt_chip_id_info(chip_id)) {
 		mutex_unlock(&ts->lock);
 		return -EAGAIN;
 	}
@@ -561,6 +560,7 @@ return:
 *******************************************************/
 int32_t nvt_extra_proc_init(void)
 {
+#if NVT_TOUCH_EXT_PROC_INIT
 	NVT_proc_fw_version_entry = proc_create(NVT_FW_VERSION, 0444, NULL,&nvt_fw_version_fops);
 	if (NVT_proc_fw_version_entry == NULL) {
 		NVT_ERR("create proc/%s Failed!\n", NVT_FW_VERSION);
@@ -600,6 +600,9 @@ int32_t nvt_extra_proc_init(void)
 	} else {
 		NVT_LOG("create proc/%s Succeeded!\n", NVT_CHIP_ID);
 	}
+#else
+	NVT_LOG("nvt proc not init\n");
+#endif
 	return 0;
 }
 
@@ -643,4 +646,281 @@ void nvt_extra_proc_deinit(void)
 		NVT_LOG("Removed /proc/%s\n", NVT_CHIP_ID);
 	}
 }
+
+/* sysfs */
+#if NVT_TOUCH_EXT_SYSFS
+static ssize_t nvt_fw_version_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+	NVT_LOG("++\n");
+
+#if NVT_TOUCH_ESD_PROTECT
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	if (nvt_get_fw_info()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+
+	return sprintf(buf, "fw_ver=%d, x_num=%d, y_num=%d, button_num=%d\n",
+			ts->fw_ver, ts->x_num, ts->y_num, ts->max_button_num);
+}
+
+static ssize_t nvt_baseline_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	int32_t x = 0;
+	int32_t y = 0;
+	int32_t iArrayIndex = 0;
+	int32_t ret = 0;
+
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+	NVT_LOG("++\n");
+
+#if NVT_TOUCH_ESD_PROTECT
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	if (nvt_clear_fw_status()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	nvt_change_mode(TEST_MODE_2);
+
+	if (nvt_check_fw_status()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	if (nvt_get_fw_info()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	nvt_read_mdata(ts->mmap->BASELINE_ADDR, ts->mmap->BASELINE_BTN_ADDR);
+
+	nvt_change_mode(NORMAL_MODE);
+
+	for (y = 0; y < ts->y_num; y++) {
+		for (x = 0; x < ts->x_num; x++) {
+			iArrayIndex = y * ts->x_num + x;
+			ret += sprintf(buf + iArrayIndex * 7 + y * 2, "%5d, ", xdata[iArrayIndex]);
+		}
+		ret += sprintf(buf + (iArrayIndex + 1) * 7 + y * 2,"\r\n");
+	}
+
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+
+	return ret;
+}
+
+static ssize_t nvt_raw_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	int32_t x = 0;
+	int32_t y = 0;
+	int32_t iArrayIndex = 0;
+	int32_t ret = 0;
+
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+	NVT_LOG("++\n");
+
+#if NVT_TOUCH_ESD_PROTECT
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	if (nvt_clear_fw_status()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	nvt_change_mode(TEST_MODE_2);
+
+	if (nvt_check_fw_status()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	if (nvt_get_fw_info()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	if (nvt_get_fw_pipe() == 0)
+		nvt_read_mdata(ts->mmap->RAW_PIPE0_ADDR, ts->mmap->RAW_BTN_PIPE0_ADDR);
+	else
+		nvt_read_mdata(ts->mmap->RAW_PIPE1_ADDR, ts->mmap->RAW_BTN_PIPE1_ADDR);
+
+	nvt_change_mode(NORMAL_MODE);
+
+	for (y = 0; y < ts->y_num; y++) {
+		for (x = 0; x < ts->x_num; x++) {
+			iArrayIndex = y * ts->x_num + x;
+			ret += sprintf(buf + iArrayIndex * 7 + y * 2, "%5d, ", xdata[iArrayIndex]);
+		}
+		ret += sprintf(buf + (iArrayIndex + 1) * 7 + y * 2,"\r\n");
+	}
+
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+
+	return ret;
+}
+
+static ssize_t nvt_diff_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	int32_t x = 0;
+	int32_t y = 0;
+	int32_t iArrayIndex = 0;
+	int32_t ret = 0;
+
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+	NVT_LOG("++\n");
+
+#if NVT_TOUCH_ESD_PROTECT
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	if (nvt_clear_fw_status()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	nvt_change_mode(TEST_MODE_2);
+
+	if (nvt_check_fw_status()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	if (nvt_get_fw_info()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	if (nvt_get_fw_pipe() == 0)
+		nvt_read_mdata(ts->mmap->DIFF_PIPE0_ADDR, ts->mmap->DIFF_BTN_PIPE0_ADDR);
+	else
+		nvt_read_mdata(ts->mmap->DIFF_PIPE1_ADDR, ts->mmap->DIFF_BTN_PIPE1_ADDR);
+
+	nvt_change_mode(NORMAL_MODE);
+
+	for (y = 0; y < ts->y_num; y++) {
+		for (x = 0; x < ts->x_num; x++) {
+			iArrayIndex = y * ts->x_num + x;
+			ret += sprintf(buf + iArrayIndex * 7 + y * 2, "%5d, ", xdata[iArrayIndex]);
+		}
+		ret += sprintf(buf + (iArrayIndex + 1) * 7 + y * 2,"\r\n");
+	}
+
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+
+	return ret;
+}
+
+static ssize_t nvt_chip_id_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+	NVT_LOG("++\n");
+
+#if NVT_TOUCH_ESD_PROTECT
+        nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	if (nvt_chip_id_info(chip_id)) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+	return sprintf(buf, "chip_id=[0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X]\n", chip_id[1], chip_id[2], chip_id[3], chip_id[4], chip_id[5], chip_id[6]);
+
+
+
+
+
+	return 0;
+}
+
+static DEVICE_ATTR(nvt_fw_version, S_IRUGO, nvt_fw_version_show, NULL);
+static DEVICE_ATTR(nvt_baseline, S_IRUGO, nvt_baseline_show, NULL);
+static DEVICE_ATTR(nvt_raw, S_IRUGO, nvt_raw_show, NULL);
+static DEVICE_ATTR(nvt_diff, S_IRUGO, nvt_diff_show, NULL);
+static DEVICE_ATTR(nvt_chip_id, S_IRUGO, nvt_chip_id_show, NULL);
+
+static struct attribute *nvt_ts_attributes[] = {
+	&dev_attr_nvt_fw_version.attr,
+	&dev_attr_nvt_baseline.attr,
+	&dev_attr_nvt_raw.attr,
+	&dev_attr_nvt_diff.attr,
+	&dev_attr_nvt_chip_id.attr,
+	NULL
+};
+
+static struct attribute_group nvt_ts_attribute_group = {
+	.attrs = nvt_ts_attributes,
+};
+
+#define NVT_TOUCH_SYSFS_LINK "nvt_touch"
+int32_t nvt_touch_sysfs_init(void)
+{
+	int32_t ret = 0;
+
+	NVT_LOG("nvt create sysfs init\n");
+	ret = sysfs_create_link(ts->input_dev->dev.kobj.parent, &ts->input_dev->dev.kobj, NVT_TOUCH_SYSFS_LINK);
+	if (ret != 0) {
+		NVT_ERR("nvt sysfs create link %s failed. ret=%d", NVT_TOUCH_SYSFS_LINK, ret);
+		goto exit_nvt_touch_sysfs_init;
+	}
+
+	ret = sysfs_create_group(&ts->input_dev->dev.kobj, &nvt_ts_attribute_group);
+	if (ret != 0) {
+		NVT_ERR("nvt sysfs create group failed. ret=%d\n", ret);
+		goto exit_nvt_touch_sysfs_init;
+	}
+
+exit_nvt_touch_sysfs_init:
+	return ret;
+}
+
+void nvt_touch_sysfs_deinit(void)
+{
+	NVT_LOG("nvt sysfs deinit\n");
+	sysfs_remove_group(&ts->input_dev->dev.kobj, &nvt_ts_attribute_group);
+
+	sysfs_remove_link(ts->input_dev->dev.kobj.parent, NVT_TOUCH_SYSFS_LINK);
+}
+#endif
 #endif

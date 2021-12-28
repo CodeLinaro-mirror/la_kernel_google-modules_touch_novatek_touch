@@ -1434,11 +1434,28 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	}
 #endif
 
+#if NVT_TOUCH_EXT_SYSFS
+	ret = nvt_touch_sysfs_init();
+	if (ret != 0) {
+		NVT_ERR("nvt touch sysfs init failed. ret=%d\n", ret);
+		goto err_touch_sysfs_init_failed;
+	}
+#endif
+
 #if NVT_TOUCH_MP
 	ret = nvt_mp_proc_init();
 	if (ret != 0) {
 		NVT_ERR("nvt mp proc init failed. ret=%d\n", ret);
 		goto err_mp_proc_init_failed;
+	}
+#endif
+
+#if NVT_TOUCH_MP_SYSFS
+
+	ret = nvt_touch_mp_sysfs_init();
+	if (ret != 0) {
+		NVT_ERR("nvt touch mp sysfs init failed. ret=%d\n", ret);
+		goto err_touch_mp_sysfs_init_failed;
 	}
 #endif
 
@@ -1507,10 +1524,22 @@ err_register_early_suspend_failed:
 	nvt_mp_proc_deinit();
 err_mp_proc_init_failed:
 #endif
+
+#if NVT_TOUCH_EXT_SYSFS
+	nvt_touch_mp_sysfs_deinit();
+err_touch_mp_sysfs_init_failed:
+#endif
+
 #if NVT_TOUCH_EXT_PROC
 	nvt_extra_proc_deinit();
 err_extra_proc_init_failed:
 #endif
+
+#if NVT_TOUCH_MP_SYSFS
+	nvt_touch_sysfs_deinit();
+err_touch_sysfs_init_failed:
+#endif
+
 #if NVT_TOUCH_PROC
 	nvt_flash_proc_deinit();
 err_flash_proc_init_failed:

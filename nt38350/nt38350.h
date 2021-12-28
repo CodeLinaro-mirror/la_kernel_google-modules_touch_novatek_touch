@@ -74,7 +74,11 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 //---Customerized func.---
 #define NVT_TOUCH_PROC 1
 #define NVT_TOUCH_EXT_PROC 1
+#define NVT_TOUCH_EXT_PROC_INIT 0
+#define NVT_TOUCH_EXT_SYSFS 1
 #define NVT_TOUCH_MP 1
+#define NVT_TOUCH_MP_PROC_INIT 0
+#define NVT_TOUCH_MP_SYSFS 1
 #define MT_PROTOCOL_B 1
 #define WAKEUP_GESTURE 1
 #if WAKEUP_GESTURE
@@ -165,6 +169,11 @@ extern int32_t nvt_clear_fw_status(void);
 extern int32_t nvt_check_fw_status(void);
 extern int32_t nvt_set_page(uint16_t i2c_addr, uint32_t addr);
 extern int32_t nvt_chip_id_info(uint8_t proc_chip_id[]);
+//---for sysfs---
+extern void nvt_touch_sysfs_deinit(void);
+extern void nvt_touch_mp_sysfs_deinit(void);
+extern int32_t nvt_touch_sysfs_init(void);
+extern int32_t nvt_touch_mp_sysfs_init(void);
 #if NVT_TOUCH_ESD_PROTECT
 extern void nvt_esd_check_enable(uint8_t enable);
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
