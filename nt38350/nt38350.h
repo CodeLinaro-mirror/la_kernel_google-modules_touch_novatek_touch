@@ -155,6 +155,17 @@ typedef enum {
 
 #define NVT_XBUF_LEN	(1025)
 
+//---Novatek touchscreen power mode---
+typedef enum {
+	NORMAL_MODE             = 0x00,
+	DEEP_SLEEP_MODE         = 0x11,
+	POWER_DOWN_MODE         = 0x12,
+	WAKEUP_GESTURE_MODE     = 0x13,
+	TEST_MODE_2             = 0x22,
+} TOUCH_POWER_MODE;
+
+#define HANDSHAKING_HOST_READY 0xBB
+
 //---extern structures---
 extern struct nvt_ts_data *ts;
 
@@ -162,6 +173,7 @@ extern struct nvt_ts_data *ts;
 extern int32_t CTP_I2C_READ(struct i2c_client *client, uint16_t address, uint8_t *buf, uint16_t len);
 extern int32_t CTP_I2C_WRITE(struct i2c_client *client, uint16_t address, uint8_t *buf, uint16_t len);
 extern void nvt_bootloader_reset(void);
+extern void nvt_change_mode(uint8_t mode);
 extern void nvt_sw_reset_idle(void);
 extern int32_t nvt_check_fw_reset_state(RST_COMPLETE_STATE check_reset_state);
 extern int32_t nvt_get_fw_info(void);
@@ -169,6 +181,9 @@ extern int32_t nvt_clear_fw_status(void);
 extern int32_t nvt_check_fw_status(void);
 extern int32_t nvt_set_page(uint16_t i2c_addr, uint32_t addr);
 extern int32_t nvt_chip_id_info(uint8_t proc_chip_id[]);
+extern int32_t nvt_ts_enter_power_down(void);
+extern int32_t nvt_ts_enter_sleep(void);
+
 //---for sysfs---
 extern void nvt_touch_sysfs_deinit(void);
 extern void nvt_touch_mp_sysfs_deinit(void);

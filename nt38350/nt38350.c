@@ -216,6 +216,34 @@ int32_t CTP_I2C_WRITE(struct i2c_client *client, uint16_t address, uint8_t *buf,
 
 /*******************************************************
 Description:
+	Novatek touchscreen change mode function.
+
+return:
+	n.a.
+*******************************************************/
+void nvt_change_mode(uint8_t mode)
+{
+	uint8_t buf[4] = {0};
+
+	//---set xdata index to EVENT BUF ADDR---
+	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HOST_CMD);
+
+	//---set mode---
+	buf[0] = EVENT_MAP_HOST_CMD;
+	buf[1] = mode;
+	CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
+
+	if (mode == NORMAL_MODE) {
+		usleep_range(20000, 20000);
+		buf[0] = EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE;
+		buf[1] = HANDSHAKING_HOST_READY;
+		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
+		usleep_range(20000, 20000);
+	}
+}
+
+/*******************************************************
+Description:
 	Novatek touchscreen set index/page/addr address.
 
 return:
@@ -263,7 +291,7 @@ void nvt_bootloader_reset(void)
 {
 	uint8_t buf[8] = {0};
 
-	NVT_LOG("start\n");
+	NVT_LOG("start nvt_bootloader_reset\n");
 
 	//---write i2c cmds to reset---
 	buf[0] = 0x00;
@@ -273,7 +301,47 @@ void nvt_bootloader_reset(void)
 	// need 35ms delay after bootloader reset
 	msleep(35);
 
-	NVT_LOG("end\n");
+	NVT_LOG("end nvt_bootloader_reset\n");
+}
+
+/******************************************************
+Description:
+        Novatek touchscreen Power Dwon function.
+
+return:
+        n.a.
+*******************************************************/
+int32_t nvt_ts_enter_power_down(void)
+{
+	NVT_LOG("start enter power down in\n");
+
+	//---write command to enter "power down mode"---
+	nvt_change_mode(POWER_DOWN_MODE);
+
+	msleep(50);
+
+	NVT_LOG("end power down out \n");
+	return 0;
+}
+
+/******************************************************
+Description:
+        Novatek touchscreen Sleep function.
+
+return:
+        n.a.
+*******************************************************/
+int32_t nvt_ts_enter_sleep(void)
+{
+	NVT_LOG("start enter sleep\n");
+
+	//---write command to enter "deep sleep mode"---
+	nvt_change_mode(DEEP_SLEEP_MODE);
+
+	msleep(50);
+
+	NVT_LOG("end sleep\n");
+	return 0;
 }
 
 /*******************************************************
@@ -1772,7 +1840,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 #if WAKEUP_GESTURE
 	//---write command to enter "wakeup gesture mode"---
 	buf[0] = EVENT_MAP_HOST_CMD;
-	buf[1] = 0x13;
+	buf[1] = WAKEUP_GESTURE_MODE;
 	CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
 
 	enable_irq_wake(ts->client->irq);
@@ -1782,7 +1850,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 #else // WAKEUP_GESTURE
 	//---write command to enter "deep sleep mode"---
 	buf[0] = EVENT_MAP_HOST_CMD;
-	buf[1] = 0x11;
+	buf[1] = DEEP_SLEEP_MODE;
 	CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
 #endif // WAKEUP_GESTURE
 

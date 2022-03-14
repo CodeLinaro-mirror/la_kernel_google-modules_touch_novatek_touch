@@ -28,10 +28,6 @@
 
 #define BUS_TRANSFER_LENGTH  64
 
-#define NORMAL_MODE 0x00
-#define TEST_MODE_2 0x22
-#define HANDSHAKING_HOST_READY 0xBB
-
 #define XDATA_SECTOR_SIZE   256
 
 static uint8_t xdata_tmp[2048] = {0};
@@ -43,34 +39,6 @@ static struct proc_dir_entry *NVT_proc_baseline_entry;
 static struct proc_dir_entry *NVT_proc_raw_entry;
 static struct proc_dir_entry *NVT_proc_diff_entry;
 static struct proc_dir_entry *NVT_proc_chip_id_entry;
-
-/*******************************************************
-Description:
-	Novatek touchscreen change mode function.
-
-return:
-	n.a.
-*******************************************************/
-void nvt_change_mode(uint8_t mode)
-{
-	uint8_t buf[8] = {0};
-
-	//---set xdata index to EVENT BUF ADDR---
-	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HOST_CMD);
-
-	//---set mode---
-	buf[0] = EVENT_MAP_HOST_CMD;
-	buf[1] = mode;
-	CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
-
-	if (mode == NORMAL_MODE) {
-		usleep_range(20000, 20000);
-		buf[0] = EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE;
-		buf[1] = HANDSHAKING_HOST_READY;
-		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
-		usleep_range(20000, 20000);
-	}
-}
 
 /*******************************************************
 Description:
@@ -874,11 +842,109 @@ static ssize_t nvt_chip_id_show(struct device *dev,
 	return 0;
 }
 
+static ssize_t nvt_chip_power_down(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+	NVT_LOG("++\n");
+
+#if NVT_TOUCH_ESD_PROTECT
+    nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	if (nvt_ts_enter_power_down()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+
+	return 0;
+}
+
+static ssize_t nvt_chip_power_up(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+	NVT_LOG("++\n");
+
+#if NVT_TOUCH_ESD_PROTECT
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	NVT_LOG("nvt_chip_power_up\n");
+	nvt_bootloader_reset();
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+
+	return 0;
+}
+
+static ssize_t nvt_chip_sleep(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+	NVT_LOG("++\n");
+
+#if NVT_TOUCH_ESD_PROTECT
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	if (nvt_ts_enter_sleep()) {
+		mutex_unlock(&ts->lock);
+		return -EAGAIN;
+	}
+
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+
+	return 0;
+}
+
+static ssize_t nvt_chip_wakeup(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	if (mutex_lock_interruptible(&ts->lock)) {
+		return -ERESTARTSYS;
+	}
+
+	NVT_LOG("++\n");
+
+#if NVT_TOUCH_ESD_PROTECT
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	NVT_LOG("nvt_chip_wakeup\n");
+	nvt_bootloader_reset();
+	mutex_unlock(&ts->lock);
+
+	NVT_LOG("--\n");
+
+	return 0;
+}
+
 static DEVICE_ATTR(nvt_fw_version, S_IRUGO, nvt_fw_version_show, NULL);
 static DEVICE_ATTR(nvt_baseline, S_IRUGO, nvt_baseline_show, NULL);
 static DEVICE_ATTR(nvt_raw, S_IRUGO, nvt_raw_show, NULL);
 static DEVICE_ATTR(nvt_diff, S_IRUGO, nvt_diff_show, NULL);
 static DEVICE_ATTR(nvt_chip_id, S_IRUGO, nvt_chip_id_show, NULL);
+static DEVICE_ATTR(nvt_chip_power_down, S_IRUGO, nvt_chip_power_down, NULL);
+static DEVICE_ATTR(nvt_chip_power_up, S_IRUGO, nvt_chip_power_up, NULL);
+static DEVICE_ATTR(nvt_chip_sleep, S_IRUGO, nvt_chip_sleep, NULL);
+static DEVICE_ATTR(nvt_chip_wakeup, S_IRUGO, nvt_chip_wakeup, NULL);
 
 static struct attribute *nvt_ts_attributes[] = {
 	&dev_attr_nvt_fw_version.attr,
@@ -886,6 +952,10 @@ static struct attribute *nvt_ts_attributes[] = {
 	&dev_attr_nvt_raw.attr,
 	&dev_attr_nvt_diff.attr,
 	&dev_attr_nvt_chip_id.attr,
+	&dev_attr_nvt_chip_power_down.attr,
+	&dev_attr_nvt_chip_power_up.attr,
+	&dev_attr_nvt_chip_sleep.attr,
+	&dev_attr_nvt_chip_wakeup.attr,
 	NULL
 };
 
