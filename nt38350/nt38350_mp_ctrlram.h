@@ -149,4 +149,12 @@ static int32_t PS_Config_Lmt_FW_Diff_N[10 *10] = {
 
 static int32_t PS_Config_Diff_Test_Frame = 50;
 
+//---Customerized Test define---
+#define NVT_SELF_TEST       1
+#define NVT_SHORT_TEST      2
+#define NVT_OPEN_TEST       3
+#define NVT_FW_RAWDATA_TEST 4
+#define NVT_FW_CC_TEST      5
+#define NVT_NOISE_TEST      6
+
 #endif /* #if NVT_TOUCH_MP */
