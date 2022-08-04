@@ -1961,9 +1961,8 @@ static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
 				if(ts->idle_mode) {
 					ts->idle_mode = false;
-				} else {
-					nvt_ts_resume(&ts->client->dev);
 				}
+				nvt_ts_resume(&ts->client->dev);
 			}
 		}
 	}
