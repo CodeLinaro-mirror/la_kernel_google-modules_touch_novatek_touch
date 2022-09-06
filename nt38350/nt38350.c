@@ -1299,6 +1299,22 @@ static int nvt_ts_check_dt(struct device_node *np)
 }
 #endif
 
+static int nvt_ts_input_open(struct input_dev *dev) {
+	int irq = ts->client->irq;
+
+	NVT_LOG("enabling wake on irq %d\n", irq);
+	enable_irq_wake(irq);
+
+	return 0;
+}
+
+static void nvt_ts_input_close(struct input_dev *dev) {
+	int irq = ts->client->irq;
+
+	NVT_LOG("disabling wake on irq %d\n", irq);
+	disable_irq_wake(irq);
+}
+
 /*******************************************************
 Description:
 	Novatek touchscreen driver probe function.
@@ -1447,6 +1463,9 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	ts->input_dev->name = NVT_TS_NAME;
 	ts->input_dev->phys = ts->phys;
 	ts->input_dev->id.bustype = BUS_I2C;
+
+	ts->input_dev->open = nvt_ts_input_open;
+	ts->input_dev->close = nvt_ts_input_close;
 
 	//---register input device---
 	// Be sure to initialize client->irq prior to registering the input device
@@ -1857,8 +1876,6 @@ static int32_t nvt_ts_display_suspend(struct device *dev)
 	buf[1] = WAKEUP_GESTURE_MODE;
 	CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
 
-	enable_irq_wake(ts->client->irq);
-
 	NVT_LOG("Enabled touch wakeup gesture\n");
 
 #else // WAKEUP_GESTURE
@@ -1942,6 +1959,33 @@ static int32_t nvt_ts_display_resume(struct device *dev)
 	return 0;
 }
 
+static int nvt_ts_suspend_noirq(struct device *dev) {
+	NVT_LOG("enabling IRQ\n");
+	nvt_irq_enable(true);
+
+	return 0;
+}
+
+static int nvt_ts_resume_noirq(struct device *dev) {
+	NVT_LOG("disabling IRQ\n");
+	nvt_irq_enable(false);
+
+	return 0;
+}
+
+static int nvt_ts_suspend(struct device *dev) {
+	NVT_LOG("disabling IRQ\n");
+	nvt_irq_enable(false);
+
+	return 0;
+}
+
+static int nvt_ts_resume(struct device *dev) {
+	NVT_LOG("enabling IRQ\n");
+	nvt_irq_enable(true);
+
+	return 0;
+}
 
 #if defined(CONFIG_FB)
 #if defined(CONFIG_DRM_PANEL)
@@ -2080,6 +2124,20 @@ static struct of_device_id nvt_match_table[] = {
 };
 #endif
 
+// This should be equivalent to the expansion of
+// static SIMPLE_DEV_PM_OPS(nvt_ts_pm_ops, nvt_ts_suspend, nvt_ts_resume);
+// with the addition of 'resume_noirq'
+static const struct dev_pm_ops nvt_ts_pm_ops = {
+	.suspend = nvt_ts_suspend,
+	.resume = nvt_ts_resume,
+	.suspend_noirq = nvt_ts_suspend_noirq,
+	.resume_noirq = nvt_ts_resume_noirq,
+	.freeze = nvt_ts_suspend,
+	.thaw = nvt_ts_resume,
+	.poweroff = nvt_ts_suspend,
+	.restore = nvt_ts_resume,
+};
+
 static struct i2c_driver nvt_i2c_driver = {
 	.probe		= nvt_ts_probe,
 	.remove		= nvt_ts_remove,
@@ -2088,6 +2146,7 @@ static struct i2c_driver nvt_i2c_driver = {
 	.driver = {
 		.name	= NVT_I2C_NAME,
 		.owner	= THIS_MODULE,
+		.pm = &nvt_ts_pm_ops,
 #ifdef CONFIG_OF
 		.of_match_table = nvt_match_table,
 #endif
