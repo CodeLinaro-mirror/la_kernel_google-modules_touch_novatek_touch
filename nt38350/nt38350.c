@@ -1824,7 +1824,7 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_suspend(struct device *dev)
+static int32_t nvt_ts_display_suspend(struct device *dev)
 {
 	uint8_t buf[4] = {0};
 #if MT_PROTOCOL_B
@@ -1900,7 +1900,7 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_resume(struct device *dev)
+static int32_t nvt_ts_display_resume(struct device *dev)
 {
 	if (bTouchIsAwake) {
 		NVT_LOG("Touch is already resume\n");
@@ -1967,7 +1967,7 @@ static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned
 		if (event == DRM_PANEL_EARLY_EVENT_BLANK) {
 			if (*blank == DRM_PANEL_BLANK_POWERDOWN) {
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				nvt_ts_suspend(&ts->client->dev);
+				nvt_ts_display_suspend(&ts->client->dev);
 			} else if (*blank == DRM_PANEL_BLANK_LP) {
 				ts->idle_mode = true;
 			}
@@ -1977,7 +1977,7 @@ static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned
 				if(ts->idle_mode) {
 					ts->idle_mode = false;
 				}
-				nvt_ts_resume(&ts->client->dev);
+				nvt_ts_display_resume(&ts->client->dev);
 			}
 		}
 	}
@@ -2000,12 +2000,12 @@ static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long 
 		if (event == MSM_DRM_EARLY_EVENT_BLANK) {
 			if (*blank == MSM_DRM_BLANK_POWERDOWN) {
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				nvt_ts_suspend(&ts->client->dev);
+				nvt_ts_display_suspend(&ts->client->dev);
 			}
 		} else if (event == MSM_DRM_EVENT_BLANK) {
 			if (*blank == MSM_DRM_BLANK_UNBLANK) {
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				nvt_ts_resume(&ts->client->dev);
+				nvt_ts_display_resume(&ts->client->dev);
 			}
 		}
 	}
@@ -2024,7 +2024,7 @@ static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long e
 		blank = evdata->data;
 		if (*blank == FB_BLANK_POWERDOWN) {
 			NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-			nvt_ts_suspend(&ts->client->dev);
+			nvt_ts_display_suspend(&ts->client->dev);
 		} else if (*blank == FB_BLANK_VSYNC_SUSPEND) {
 			ts->idle_mode = true;
 		}
@@ -2035,7 +2035,7 @@ static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long e
 			if(ts->idle_mode) {
 				ts->idle_mode = false;
 			} else {
-				nvt_ts_resume(&ts->client->dev);
+				nvt_ts_display_resume(&ts->client->dev);
 			}
 		}
 	}
@@ -2053,7 +2053,7 @@ return:
 *******************************************************/
 static void nvt_ts_early_suspend(struct early_suspend *h)
 {
-	nvt_ts_suspend(ts->client, PMSG_SUSPEND);
+	nvt_ts_display_suspend(ts->client, PMSG_SUSPEND);
 }
 
 /*******************************************************
@@ -2065,7 +2065,7 @@ return:
 *******************************************************/
 static void nvt_ts_late_resume(struct early_suspend *h)
 {
-	nvt_ts_resume(ts->client);
+	nvt_ts_display_resume(ts->client);
 }
 #endif
 
