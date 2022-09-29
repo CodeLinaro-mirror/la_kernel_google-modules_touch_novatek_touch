@@ -1449,26 +1449,14 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	ts->input_dev->id.bustype = BUS_I2C;
 
 	//---register input device---
+	// Be sure to initialize client->irq prior to registering the input device
+	// Once the device is registered nvt_ts_input_open can be called, which
+	// makes use of client->irq
+	client->irq = gpio_to_irq(ts->irq_gpio);
 	ret = input_register_device(ts->input_dev);
 	if (ret) {
 		NVT_ERR("register input device (%s) failed. ret=%d\n", ts->input_dev->name, ret);
 		goto err_input_register_device_failed;
-	}
-
-	//---set int-pin & request irq---
-	client->irq = gpio_to_irq(ts->irq_gpio);
-	if (client->irq) {
-		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
-		ts->irq_enabled = true;
-		ret = request_threaded_irq(client->irq, NULL, nvt_ts_work_func,
-				ts->int_trigger_type | IRQF_ONESHOT, NVT_I2C_NAME, ts);
-		if (ret != 0) {
-			NVT_ERR("request irq failed. ret=%d\n", ret);
-			goto err_int_request_failed;
-		} else {
-			nvt_irq_enable(false);
-			NVT_LOG("request irq %d succeed\n", client->irq);
-		}
 	}
 
 #if WAKEUP_GESTURE
@@ -1581,12 +1569,25 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	bTouchIsAwake = 1;
 	ts->idle_mode = false;
 
-	NVT_LOG("end\n");
+	//---set int-pin & request irq---
+	if (client->irq) {
+		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
+		ts->irq_enabled = true;
+		ret = request_threaded_irq(client->irq, NULL, nvt_ts_work_func,
+				ts->int_trigger_type | IRQF_ONESHOT, NVT_I2C_NAME, ts);
+		if (ret != 0) {
+			NVT_ERR("request irq failed. ret=%d\n", ret);
+			goto err_int_request_failed;
+		} else {
+			NVT_LOG("request irq %d succeed\n", client->irq);
+		}
+	}
 
-	nvt_irq_enable(true);
+	NVT_LOG("end\n");
 
 	return 0;
 
+err_int_request_failed:
 #if defined(CONFIG_FB)
 #if defined(CONFIG_DRM_PANEL)
 err_register_drm_panel_notif_failed:
@@ -1646,8 +1647,6 @@ err_create_nvt_fwu_wq_failed:
 #if WAKEUP_GESTURE
 	device_init_wakeup(&ts->input_dev->dev, 0);
 #endif
-	free_irq(client->irq, ts);
-err_int_request_failed:
 	input_unregister_device(ts->input_dev);
 	ts->input_dev = NULL;
 err_input_register_device_failed:
@@ -1824,7 +1823,7 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_suspend(struct device *dev)
+static int32_t nvt_ts_display_suspend(struct device *dev)
 {
 	uint8_t buf[4] = {0};
 #if MT_PROTOCOL_B
@@ -1900,7 +1899,7 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_resume(struct device *dev)
+static int32_t nvt_ts_display_resume(struct device *dev)
 {
 	if (bTouchIsAwake) {
 		NVT_LOG("Touch is already resume\n");
@@ -1967,7 +1966,7 @@ static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned
 		if (event == DRM_PANEL_EARLY_EVENT_BLANK) {
 			if (*blank == DRM_PANEL_BLANK_POWERDOWN) {
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				nvt_ts_suspend(&ts->client->dev);
+				nvt_ts_display_suspend(&ts->client->dev);
 			} else if (*blank == DRM_PANEL_BLANK_LP) {
 				ts->idle_mode = true;
 			}
@@ -1977,7 +1976,7 @@ static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned
 				if(ts->idle_mode) {
 					ts->idle_mode = false;
 				}
-				nvt_ts_resume(&ts->client->dev);
+				nvt_ts_display_resume(&ts->client->dev);
 			}
 		}
 	}
@@ -2000,12 +1999,12 @@ static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long 
 		if (event == MSM_DRM_EARLY_EVENT_BLANK) {
 			if (*blank == MSM_DRM_BLANK_POWERDOWN) {
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				nvt_ts_suspend(&ts->client->dev);
+				nvt_ts_display_suspend(&ts->client->dev);
 			}
 		} else if (event == MSM_DRM_EVENT_BLANK) {
 			if (*blank == MSM_DRM_BLANK_UNBLANK) {
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				nvt_ts_resume(&ts->client->dev);
+				nvt_ts_display_resume(&ts->client->dev);
 			}
 		}
 	}
@@ -2024,7 +2023,7 @@ static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long e
 		blank = evdata->data;
 		if (*blank == FB_BLANK_POWERDOWN) {
 			NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-			nvt_ts_suspend(&ts->client->dev);
+			nvt_ts_display_suspend(&ts->client->dev);
 		} else if (*blank == FB_BLANK_VSYNC_SUSPEND) {
 			ts->idle_mode = true;
 		}
@@ -2035,7 +2034,7 @@ static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long e
 			if(ts->idle_mode) {
 				ts->idle_mode = false;
 			} else {
-				nvt_ts_resume(&ts->client->dev);
+				nvt_ts_display_resume(&ts->client->dev);
 			}
 		}
 	}
@@ -2053,7 +2052,7 @@ return:
 *******************************************************/
 static void nvt_ts_early_suspend(struct early_suspend *h)
 {
-	nvt_ts_suspend(ts->client, PMSG_SUSPEND);
+	nvt_ts_display_suspend(ts->client, PMSG_SUSPEND);
 }
 
 /*******************************************************
@@ -2065,7 +2064,7 @@ return:
 *******************************************************/
 static void nvt_ts_late_resume(struct early_suspend *h)
 {
-	nvt_ts_resume(ts->client);
+	nvt_ts_display_resume(ts->client);
 }
 #endif
 
