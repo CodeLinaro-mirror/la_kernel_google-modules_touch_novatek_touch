@@ -153,6 +153,7 @@ struct nvt_ts_data {
 	bool irq_enabled;
 	bool idle_mode;
 	char trimid[NVT_TRIMID_LEN+1];
+	const char *fw_name;
 };
 
 #if NVT_TOUCH_PROC

@@ -830,6 +830,10 @@ static void nvt_parse_dt(struct device *dev)
 	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
 	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
 
+	ts->fw_name = of_get_property(np, "novatek,firmware-name", NULL);
+	if (ts->fw_name) {
+		NVT_LOG("novatek,firmware-name=%s\n", ts->fw_name);
+	}
 }
 #else
 static void nvt_parse_dt(struct device *dev)
