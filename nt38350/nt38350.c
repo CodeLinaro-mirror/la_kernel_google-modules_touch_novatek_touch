@@ -829,11 +829,6 @@ static void nvt_parse_dt(struct device *dev)
 #endif
 	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
 	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
-
-	ts->fw_name = of_get_property(np, "novatek,firmware-name", NULL);
-	if (ts->fw_name) {
-		NVT_LOG("novatek,firmware-name=%s\n", ts->fw_name);
-	}
 }
 #else
 static void nvt_parse_dt(struct device *dev)
@@ -1329,11 +1324,16 @@ static int nvt_ts_check_dt(struct device_node *np)
 	for (i = 0; i < count; i++) {
 		node = of_parse_phandle(np, "panel", i);
 		panel = of_drm_find_panel(node);
-		of_node_put(node);
 		if (!IS_ERR(panel)) {
+			ts->fw_name = of_get_property(node, "touch,firmware", NULL);
+			if (ts->fw_name) {
+				NVT_LOG("touch,firmware=%s\n", ts->fw_name);
+                        }
+			of_node_put(node);
 			active_panel = panel;
 			return 0;
 		}
+		of_node_put(node);
 	}
 
 	return PTR_ERR(panel);
@@ -1373,20 +1373,6 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	int32_t retry = 0;
 #endif
 
-#if defined(CONFIG_DRM_PANEL)
-	dp = client->dev.of_node;
-
-	ret = nvt_ts_check_dt(dp);
-	if (ret == -EPROBE_DEFER) {
-		return ret;
-	}
-
-	if (ret) {
-		ret = -ENODEV;
-		return ret;
-	}
-#endif
-
 	NVT_LOG("nvt_ts_probe start\n");
 
 	ts = (struct nvt_ts_data *)kzalloc(sizeof(struct nvt_ts_data), GFP_KERNEL);
@@ -1394,6 +1380,20 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 		NVT_ERR("failed to allocated memory for nvt ts data\n");
 		return -ENOMEM;
 	}
+
+#if defined(CONFIG_DRM_PANEL)
+	dp = client->dev.of_node;
+
+	ret = nvt_ts_check_dt(dp);
+	if (ret == -EPROBE_DEFER) {
+		goto err_malloc_xbuf;
+	}
+
+	if (ret) {
+		ret = -ENODEV;
+		goto err_malloc_xbuf;
+	}
+#endif
 
 	ts->xbuf = (uint8_t *)kzalloc(NVT_XBUF_LEN, GFP_KERNEL);
 	if (ts->xbuf == NULL) {
