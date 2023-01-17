@@ -146,7 +146,8 @@ struct nvt_ts_data {
 	struct timer_list stats_timer;
 	int32_t nfc_gpio;
 	uint32_t nfc_active_jiffies;
-	atomic64_t nfc_last_active;
+	uint32_t nfc_debounce_jiffies;
+	atomic64_t nfc_inactive_time;
 	atomic_t log_skipped_touch;
 	struct mutex lock;
 	const struct nvt_ts_mem_map *mmap;
