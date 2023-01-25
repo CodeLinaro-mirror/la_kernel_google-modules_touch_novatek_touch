@@ -1001,7 +1001,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	int32_t i = 0;
 	int32_t finger_cnt = 0;
 	bool log_skipped_touch;
-	unsigned long nfc_inactive_time;
+	uint64_t nfc_inactive_time;
 	unsigned long flags;
 	unsigned long current_time;
 
@@ -1035,7 +1035,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	/* Ignore any ghost touches introduced by NFC */
 	log_skipped_touch = atomic_xchg(&ts->log_skipped_touch, false);
 	nfc_inactive_time = atomic64_read(&ts->nfc_inactive_time);
-	if (nfc_inactive_time && time_before(jiffies, nfc_inactive_time)) {
+	if (nfc_inactive_time && time_before64(jiffies_64, nfc_inactive_time)) {
 		if (log_skipped_touch) {
 			NVT_LOG("Touch event discarded (NFC active)\n");
 		}
@@ -1184,23 +1184,23 @@ XFER_ERROR:
 static irqreturn_t nvt_ts_nfc_irq_handler(int irq, void *data) {
 	uint32_t nfc_active_ms;
 	uint32_t nfc_debounce_ms;
-	unsigned long nfc_inactive_time;
+	uint64_t nfc_inactive_time;
 
 	if (gpio_get_value(ts->nfc_gpio)) {
+		nfc_active_ms = jiffies_to_msecs(ts->nfc_active_jiffies);
+		dev_info(&ts->client->dev,
+			"NFC active, touch suppressed for up to %u ms\n", nfc_active_ms);
+		atomic64_set(&ts->nfc_inactive_time, jiffies_64 + ts->nfc_active_jiffies);
+		atomic_set(&ts->log_skipped_touch, true);
+	} else {
 		nfc_inactive_time = atomic64_read(&ts->nfc_inactive_time);
-		if (time_before(jiffies, nfc_inactive_time)) {
+		if (time_before64(jiffies_64, nfc_inactive_time)) {
 			/* If touch reporting has not already resumed, do so now */
 			nfc_debounce_ms = jiffies_to_msecs(ts->nfc_debounce_jiffies);
 			dev_info(&ts->client->dev,
 				"NFC inactive, touch reporting will resume in %u ms\n", nfc_debounce_ms);
-			atomic64_set(&ts->nfc_inactive_time, jiffies + ts->nfc_debounce_jiffies);
+			atomic64_set(&ts->nfc_inactive_time, jiffies_64 + ts->nfc_debounce_jiffies);
 		}
-	} else {
-		nfc_active_ms = jiffies_to_msecs(ts->nfc_active_jiffies);
-		dev_info(&ts->client->dev,
-			"NFC active, touch suppressed for up to %u ms\n", nfc_active_ms);
-		atomic64_set(&ts->nfc_inactive_time, jiffies + ts->nfc_active_jiffies);
-		atomic_set(&ts->log_skipped_touch, true);
 	}
 
 	return IRQ_HANDLED;
