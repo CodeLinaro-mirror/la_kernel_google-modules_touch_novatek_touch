@@ -23,18 +23,6 @@
 #include <linux/of_irq.h>
 #include <linux/timer.h>
 
-#if defined(CONFIG_FB)
-#if defined(CONFIG_DRM_PANEL)
-#include <drm/drm_panel.h>
-#elif defined(CONFIG_DRM_MSM)
-#include <linux/msm_drm_notify.h>
-#endif
-#include <linux/notifier.h>
-#include <linux/fb.h>
-#elif defined(CONFIG_HAS_EARLYSUSPEND)
-#include <linux/earlysuspend.h>
-#endif
-
 #include "nt38350.h"
 #if NVT_TOUCH_ESD_PROTECT
 #include <linux/jiffies.h>
@@ -65,15 +53,18 @@ static struct workqueue_struct *nvt_fwu_wq;
 extern void Boot_Update_Firmware(struct work_struct *work);
 #endif
 
-#if defined(CONFIG_FB)
 #if defined(CONFIG_DRM_PANEL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 static struct drm_panel *active_panel;
 static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned long event, void *data);
+#else
+static int register_panel_bridge(struct nvt_ts_data *ts);
+static void unregister_panel_bridge(struct drm_bridge *bridge);
+#endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data);
-#else
+#elif defined(CONFIG_FB)
 static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long event, void *data);
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 static void nvt_ts_early_suspend(struct early_suspend *h);
 static void nvt_ts_late_resume(struct early_suspend *h);
@@ -659,12 +650,20 @@ static int32_t nvt_flash_close(struct inode *inode, struct file *file)
 	return 0;
 }
 
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_flash_fops = {
+	.proc_open = nvt_flash_open,
+	.proc_release = nvt_flash_close,
+	.proc_read = nvt_flash_read,
+};
+#else
 static const struct file_operations nvt_flash_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_flash_open,
 	.release = nvt_flash_close,
 	.read = nvt_flash_read,
 };
+#endif
 
 /*******************************************************
 Description:
@@ -989,8 +988,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #endif /* MT_PROTOCOL_B */
 	int32_t i = 0;
 	int32_t finger_cnt = 0;
-	bool log_skipped_touch;
-	unsigned long nfc_last_active;
 	unsigned long flags;
 	unsigned long current_time;
 
@@ -1311,6 +1308,7 @@ out:
 }
 
 #if defined(CONFIG_DRM_PANEL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 static int nvt_ts_check_dt(struct device_node *np)
 {
 	int i;
@@ -1334,6 +1332,7 @@ static int nvt_ts_check_dt(struct device_node *np)
 
 	return PTR_ERR(panel);
 }
+#endif
 #endif
 
 static int nvt_ts_input_open(struct input_dev *dev) {
@@ -1362,14 +1361,13 @@ return:
 static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {
 	int32_t ret = 0;
-#if defined(CONFIG_DRM_PANEL)
-	struct device_node *dp = NULL;
-#endif
 #if ((TOUCH_KEY_NUM > 0) || WAKEUP_GESTURE)
 	int32_t retry = 0;
 #endif
-
 #if defined(CONFIG_DRM_PANEL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+	struct device_node *dp = NULL;
+
 	dp = client->dev.of_node;
 
 	ret = nvt_ts_check_dt(dp);
@@ -1381,6 +1379,7 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 		ret = -ENODEV;
 		return ret;
 	}
+#endif
 #endif
 
 	NVT_LOG("nvt_ts_probe start\n");
@@ -1589,8 +1588,8 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	}
 #endif
 
-#if defined(CONFIG_FB)
 #if defined(CONFIG_DRM_PANEL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 	ts->drm_panel_notif.notifier_call = nvt_drm_panel_notifier_callback;
 	if (active_panel) {
 		ret = drm_panel_notifier_register(active_panel, &ts->drm_panel_notif);
@@ -1599,6 +1598,13 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 			goto err_register_drm_panel_notif_failed;
 		}
 	}
+#else
+	ret = register_panel_bridge(ts);
+	if(ret) {
+		NVT_ERR("register panel bridge failed. ret=%d\n", ret);
+		goto err_register_panel_bridge_failed;
+	}
+#endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 	ts->drm_notif.notifier_call = nvt_drm_notifier_callback;
 	ret = msm_drm_register_client(&ts->drm_notif);
@@ -1606,14 +1612,13 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 		NVT_ERR("register drm_notifier failed. ret=%d\n", ret);
 		goto err_register_drm_notif_failed;
 	}
-#else
+#elif defined(CONFIG_FB)
 	ts->fb_notif.notifier_call = nvt_fb_notifier_callback;
 	ret = fb_register_client(&ts->fb_notif);
 	if(ret) {
 		NVT_ERR("register fb_notifier failed. ret=%d\n", ret);
 		goto err_register_fb_notif_failed;
 	}
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	ts->early_suspend.level = EARLY_SUSPEND_LEVEL_BLANK_SCREEN + 1;
 	ts->early_suspend.suspend = nvt_ts_early_suspend;
@@ -1647,18 +1652,20 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	return 0;
 
 err_int_request_failed:
-#if defined(CONFIG_FB)
 #if defined(CONFIG_DRM_PANEL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 err_register_drm_panel_notif_failed:
+#else
+err_register_panel_bridge_failed:
+#endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 	if (msm_drm_unregister_client(&ts->drm_notif))
 		NVT_ERR("Error occurred while unregistering drm_notifier.\n");
 err_register_drm_notif_failed:
-#else
+#elif defined(CONFIG_FB)
 	if (fb_unregister_client(&ts->fb_notif))
 		NVT_ERR("Error occurred while unregistering fb_notifier.\n");
 err_register_fb_notif_failed:
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	unregister_early_suspend(&ts->early_suspend);
 err_register_early_suspend_failed:
@@ -1744,19 +1751,21 @@ static int32_t nvt_ts_remove(struct i2c_client *client)
 {
 	NVT_LOG("Removing driver...\n");
 
-#if defined(CONFIG_FB)
 #if defined(CONFIG_DRM_PANEL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 	if (active_panel) {
 		if (drm_panel_notifier_unregister(active_panel, &ts->drm_panel_notif))
 			NVT_ERR("Error occurred while unregistering drm_panel_notifier.\n");
 	}
+#else
+	unregister_panel_bridge(&ts->panel_bridge);
+#endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 	if (msm_drm_unregister_client(&ts->drm_notif))
 		NVT_ERR("Error occurred while unregistering drm_notifier.\n");
-#else
+#elif defined(CONFIG_FB)
 	if (fb_unregister_client(&ts->fb_notif))
 		NVT_ERR("Error occurred while unregistering fb_notifier.\n");
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	unregister_early_suspend(&ts->early_suspend);
 #endif
@@ -1826,19 +1835,21 @@ static void nvt_ts_shutdown(struct i2c_client *client)
 
 	nvt_irq_enable(false);
 
-#if defined(CONFIG_FB)
 #if defined(CONFIG_DRM_PANEL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 	if (active_panel) {
 		if (drm_panel_notifier_unregister(active_panel, &ts->drm_panel_notif))
 			NVT_ERR("Error occurred while unregistering drm_panel_notifier.\n");
 	}
+#else
+	unregister_panel_bridge(&ts->panel_bridge);
+#endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 	if (msm_drm_unregister_client(&ts->drm_notif))
 		NVT_ERR("Error occurred while unregistering drm_notifier.\n");
-#else
+#elif defined(CONFIG_FB)
 	if (fb_unregister_client(&ts->fb_notif))
 		NVT_ERR("Error occurred while unregistering fb_notifier.\n");
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	unregister_early_suspend(&ts->early_suspend);
 #endif
@@ -1882,6 +1893,7 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 static int32_t nvt_ts_display_suspend(struct device *dev)
 {
 	uint8_t buf[4] = {0};
@@ -1998,6 +2010,7 @@ static int32_t nvt_ts_display_resume(struct device *dev)
 
 	return 0;
 }
+#endif
 
 static int nvt_ts_suspend_noirq(struct device *dev) {
 	NVT_LOG("enabling IRQ\n");
@@ -2043,8 +2056,8 @@ static int nvt_ts_resume(struct device *dev) {
 	return 0;
 }
 
-#if defined(CONFIG_FB)
 #if defined(CONFIG_DRM_PANEL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
 	struct drm_panel_notifier *evdata = data;
@@ -2083,6 +2096,83 @@ static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned
 
 	return 0;
 }
+#else
+static void panel_bridge_enable(struct drm_bridge *bridge)
+{
+	struct nvt_ts_data *ts =
+		container_of(bridge, struct nvt_ts_data, panel_bridge);
+
+	NVT_LOG("enter\n");
+
+	nvt_ts_resume(&ts->client->dev);
+	if(ts->idle_mode) {
+		ts->idle_mode = false;
+	}
+}
+
+static void panel_bridge_disable(struct drm_bridge *bridge)
+{
+	struct nvt_ts_data *ts =
+		container_of(bridge, struct nvt_ts_data, panel_bridge);
+
+	if (bridge->encoder && bridge->encoder->crtc) {
+		const struct drm_crtc_state *crtc_state = bridge->encoder->crtc->state;
+
+		if (drm_atomic_crtc_effectively_active(crtc_state))
+			return;
+	}
+
+	NVT_LOG("enter\n");
+	nvt_ts_suspend(&ts->client->dev);
+}
+
+static void panel_bridge_mode_set(struct drm_bridge *bridge,
+		const struct drm_display_mode *mode,
+		const struct drm_display_mode *adjusted_mode)
+{
+	NVT_LOG("enter\n");
+}
+
+static const struct drm_bridge_funcs panel_bridge_funcs = {
+	.enable = panel_bridge_enable,
+	.disable = panel_bridge_disable,
+	.mode_set = panel_bridge_mode_set,
+};
+
+static int register_panel_bridge(struct nvt_ts_data *ts)
+{
+	NVT_LOG("enter\n");
+#ifdef CONFIG_OF
+	ts->panel_bridge.of_node = ts->client->dev.of_node;
+#endif
+	ts->panel_bridge.funcs = &panel_bridge_funcs;
+	drm_bridge_add(&ts->panel_bridge);
+
+	return 0;
+}
+
+static void unregister_panel_bridge(struct drm_bridge *bridge)
+{
+	struct drm_bridge *node;
+
+	NVT_LOG("enter\n");
+	drm_bridge_remove(bridge);
+
+	if (!bridge->dev) /* not attached */
+		return;
+
+	drm_modeset_lock(&bridge->dev->mode_config.connection_mutex, NULL);
+	list_for_each_entry(node, &bridge->encoder->bridge_chain, chain_node)
+		if (node == bridge) {
+			if (bridge->funcs->detach)
+				bridge->funcs->detach(bridge);
+			list_del(&bridge->chain_node);
+			break;
+		}
+	drm_modeset_unlock(&bridge->dev->mode_config.connection_mutex);
+	bridge->dev = NULL;
+}
+#endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
@@ -2111,7 +2201,7 @@ static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long 
 
 	return 0;
 }
-#else
+#elif defined(CONFIG_FB)
 static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long event, void *data)
 {
 	struct fb_event *evdata = data;
@@ -2141,7 +2231,6 @@ static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long e
 
 	return 0;
 }
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 /*******************************************************
 Description:

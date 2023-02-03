@@ -377,6 +377,7 @@ static void nvt_print_criteria(void)
 	NVT_LOG("--\n");
 }
 
+#if NVT_SAVE_TEST_DATA_IN_FILE
 static int32_t nvt_save_rawdata_to_csv(int32_t *rawdata, uint8_t x_ch, uint8_t y_ch, const char *file_path, uint32_t offset)
 {
 	int32_t x = 0;
@@ -384,7 +385,9 @@ static int32_t nvt_save_rawdata_to_csv(int32_t *rawdata, uint8_t x_ch, uint8_t y
 	int32_t iArrayIndex = 0;
 	struct file *fp = NULL;
 	char *fbufp = NULL;
+#ifdef HAVE_SET_FS
 	mm_segment_t org_fs;
+#endif
 	int32_t write_ret = 0;
 	uint32_t output_len = 0;
 	loff_t pos = 0;
@@ -420,15 +423,19 @@ static int32_t nvt_save_rawdata_to_csv(int32_t *rawdata, uint8_t x_ch, uint8_t y
 	sprintf(fbufp + y_ch * x_ch * 7 + y_ch * 2 + Key_Channel * 7, "\r\n");
 #endif /* #if TOUCH_KEY_NUM > 0 */
 
+#ifdef HAVE_SET_FS
 	org_fs = get_fs();
 	set_fs(KERNEL_DS);
+#endif
 	if (offset == 0)
 		fp = filp_open(file_path, O_RDWR | O_CREAT | O_TRUNC, 0644);
 	else
 		fp = filp_open(file_path, O_RDWR | O_CREAT, 0644);
 	if (fp == NULL || IS_ERR(fp)) {
 		NVT_ERR("open %s failed\n", file_path);
+#ifdef HAVE_SET_FS
 		set_fs(org_fs);
+#endif
 		if (fbufp) {
 			kfree(fbufp);
 			fbufp = NULL;
@@ -449,7 +456,9 @@ static int32_t nvt_save_rawdata_to_csv(int32_t *rawdata, uint8_t x_ch, uint8_t y
 #endif
 	if (write_ret <= 0) {
 		NVT_ERR("write %s failed\n", file_path);
+#ifdef HAVE_SET_FS
 		set_fs(org_fs);
+#endif
 		if (fp) {
 			filp_close(fp, NULL);
 			fp = NULL;
@@ -461,7 +470,9 @@ static int32_t nvt_save_rawdata_to_csv(int32_t *rawdata, uint8_t x_ch, uint8_t y
 		return -1;
 	}
 
+#ifdef HAVE_SET_FS
 	set_fs(org_fs);
+#endif
 	if (fp) {
 		filp_close(fp, NULL);
 		fp = NULL;
@@ -475,6 +486,7 @@ static int32_t nvt_save_rawdata_to_csv(int32_t *rawdata, uint8_t x_ch, uint8_t y
 
 	return 0;
 }
+#endif /* #if NVT_SAVE_TEST_DATA_IN_FILE */
 
 static int32_t nvt_polling_hand_shake_status(void)
 {
@@ -588,11 +600,16 @@ static int32_t nvt_read_baseline(int32_t *xdata)
 #endif /* #if TOUCH_KEY_NUM > 0 */
 
 	printk("%s:\n", __func__);
+#if NVT_SAVE_TEST_DATA_IN_FILE
 	// Save Rawdata to CSV file
 	if (nvt_save_rawdata_to_csv(xdata, X_Channel, Y_Channel, FW_RAWDATA_CSV_FILE, 0) < 0) {
 		NVT_ERR("save rawdata to CSV file failed\n");
 		return -EAGAIN;
 	}
+#else /* #if NVT_SAVE_TEST_DATA_IN_FILE */
+	nvt_print_lmt_array(xdata, X_Channel, Y_Channel);
+#endif /* #if NVT_SAVE_TEST_DATA_IN_FILE */
+
 
 	NVT_LOG("--\n");
 
@@ -633,11 +650,15 @@ static int32_t nvt_read_CC(int32_t *xdata)
 #endif /* #if TOUCH_KEY_NUM > 0 */
 
 	printk("%s:\n", __func__);
+#if NVT_SAVE_TEST_DATA_IN_FILE
 	// Save Rawdata to CSV file
 	if (nvt_save_rawdata_to_csv(xdata, X_Channel, Y_Channel, FW_CC_CSV_FILE, 0) < 0) {
 		NVT_ERR("save rawdata to CSV file failed\n");
 		return -EAGAIN;
 	}
+#else /* #if NVT_SAVE_TEST_DATA_IN_FILE */
+	nvt_print_lmt_array(xdata, X_Channel, Y_Channel);
+#endif /* #if NVT_SAVE_TEST_DATA_IN_FILE */
 
 	NVT_LOG("--\n");
 
@@ -668,7 +689,9 @@ static int32_t nvt_read_fw_noise(int32_t *xdata)
 	uint32_t y = 0;
 	int32_t iArrayIndex = 0;
 	int32_t frame_num = 0;
+#if NVT_SAVE_TEST_DATA_IN_FILE
 	uint32_t rawdata_diff_min_offset = 0;
+#endif /* #if NVT_SAVE_TEST_DATA_IN_FILE */
 #if TOUCH_KEY_NUM > 0
 	int32_t k = 0;
 #endif /* #if TOUCH_KEY_NUM > 0 */
@@ -718,23 +741,32 @@ static int32_t nvt_read_fw_noise(int32_t *xdata)
 	nvt_change_mode(NORMAL_MODE);
 
 	printk("%s:RawData_Diff_Max:\n", __func__);
+#if NVT_SAVE_TEST_DATA_IN_FILE
 	// Save Rawdata to CSV file
 	if (nvt_save_rawdata_to_csv(RawData_Diff_Max, X_Channel, Y_Channel, NOISE_TEST_CSV_FILE, 0) < 0) {
 		NVT_ERR("save rawdata to CSV file failed\n");
 		return -EAGAIN;
 	}
-
 #if TOUCH_KEY_NUM > 0
 	rawdata_diff_min_offset = Y_Channel * X_Channel * 7 + Y_Channel * 2 + Key_Channel * 7 + 2;
 #else
 	rawdata_diff_min_offset = Y_Channel * X_Channel * 7 + Y_Channel * 2;
 #endif /* #if TOUCH_KEY_NUM > 0 */
+#else /* #if NVT_SAVE_TEST_DATA_IN_FILE */
+	nvt_print_lmt_array(RawData_Diff_Max, X_Channel, Y_Channel);
+#endif /* #if NVT_SAVE_TEST_DATA_IN_FILE */
+
 	printk("%s:RawData_Diff_Min:\n", __func__);
+#if NVT_SAVE_TEST_DATA_IN_FILE
 	// Save Rawdata to CSV file
 	if (nvt_save_rawdata_to_csv(RawData_Diff_Min, X_Channel, Y_Channel, NOISE_TEST_CSV_FILE, rawdata_diff_min_offset) < 0) {
 		NVT_ERR("save rawdata to CSV file failed\n");
 		return -EAGAIN;
 	}
+#else /* #if NVT_SAVE_TEST_DATA_IN_FILE */
+	nvt_print_lmt_array(RawData_Diff_Min, X_Channel, Y_Channel);
+#endif /* #if NVT_SAVE_TEST_DATA_IN_FILE */
+
 
 	NVT_LOG("--\n");
 
@@ -857,11 +889,15 @@ static int32_t nvt_read_fw_open(int32_t *xdata)
 
 
 	printk("%s:RawData_Open\n", __func__);
+#if NVT_SAVE_TEST_DATA_IN_FILE
 	// Save RawData to CSV file
 	if (nvt_save_rawdata_to_csv(xdata, X_Channel, Y_Channel, OPEN_TEST_CSV_FILE, 0) < 0) {
 		NVT_ERR("save rawdata to CSV file failed\n");
 		return -EAGAIN;
 	}
+#else /* #if NVT_SAVE_TEST_DATA_IN_FILE */
+	nvt_print_lmt_array(xdata, X_Channel, Y_Channel);
+#endif /* #if NVT_SAVE_TEST_DATA_IN_FILE */
 
 	NVT_LOG("--\n");
 
@@ -951,11 +987,15 @@ static int32_t nvt_read_fw_short(int32_t *xdata)
 	nvt_change_mode(NORMAL_MODE);
 
 	printk("%s:RawData_Short\n", __func__);
+#if NVT_SAVE_TEST_DATA_IN_FILE
 	// Save Rawdata to CSV file
 	if (nvt_save_rawdata_to_csv(xdata, X_Channel, Y_Channel, SHORT_TEST_CSV_FILE, 0) < 0) {
 		NVT_ERR("save rawdata to CSV file failed\n");
 		return -EAGAIN;
 	}
+#else /* #if NVT_SAVE_TEST_DATA_IN_FILE */
+	nvt_print_lmt_array(xdata, X_Channel, Y_Channel);
+#endif /* #if NVT_SAVE_TEST_DATA_IN_FILE */
 
 	NVT_LOG("--\n");
 
@@ -1051,6 +1091,9 @@ void print_selftest_result(struct seq_file *m, int32_t TestResult, uint8_t Recor
 	switch (TestResult) {
 		case 0:
 			nvt_mp_seq_printf(m, " PASS!\n");
+#if !NVT_SAVE_TEST_DATA_IN_FILE
+			goto print_test_data;
+#endif /* #if !NVT_SAVE_TEST_DATA_IN_FILE */
 			break;
 
 		case 1:
@@ -1078,6 +1121,9 @@ void print_selftest_result(struct seq_file *m, int32_t TestResult, uint8_t Recor
 				nvt_print_result_log_in_one_line(RecordResult + y_len * x_len, Key_Channel);
 			nvt_mp_seq_printf(m, "\n");
 #endif /* #if TOUCH_KEY_NUM > 0 */
+#if !NVT_SAVE_TEST_DATA_IN_FILE
+print_test_data:
+#endif /* #if !NVT_SAVE_TEST_DATA_IN_FILE */
 			nvt_mp_seq_printf(m, "ReadData:\n");
 			for (i = 0; i < y_len; i++) {
 				for (j = 0; j < x_len; j++) {
@@ -1129,6 +1175,7 @@ static int32_t c_show_selftest(struct seq_file *m, void *v)
 	print_selftest_result(m, TestResult_FW_CC, RecordResult_FW_CC, RawData_FW_CC, X_Channel, Y_Channel);
 
 	nvt_mp_seq_printf(m, "Noise Test");
+#if NVT_SAVE_TEST_DATA_IN_FILE
 	if ((TestResult_Noise == 0) || (TestResult_Noise == 1)) {
 		print_selftest_result(m, TestResult_FW_DiffMax, RecordResult_FW_DiffMax, RawData_Diff_Max, X_Channel, Y_Channel);
 	} else { // TestResult_Noise is -1
@@ -1143,6 +1190,18 @@ static int32_t c_show_selftest(struct seq_file *m, void *v)
 			print_selftest_result(m, TestResult_FW_DiffMin, RecordResult_FW_DiffMin, RawData_Diff_Min, X_Channel, Y_Channel);
 		}
 	}
+#else /* #if NVT_SAVE_TEST_DATA_IN_FILE */
+	if (TestResult_Noise == 0)
+		nvt_mp_seq_printf(m, " PASS.\n");
+	else if (TestResult_Noise == 1)
+		nvt_mp_seq_printf(m, " ERROR! Read Data FAIL!\n");
+	else
+		nvt_mp_seq_printf(m, " FAIL!\n");
+	nvt_mp_seq_printf(m, "FW Diff Max");
+	print_selftest_result(m, TestResult_FW_DiffMax, RecordResult_FW_DiffMax, RawData_Diff_Max, X_Channel, Y_Channel);
+	nvt_mp_seq_printf(m, "FW Diff Min");
+	print_selftest_result(m, TestResult_FW_DiffMin, RecordResult_FW_DiffMin, RawData_Diff_Min, X_Channel, Y_Channel);
+#endif /* #if NVT_SAVE_TEST_DATA_IN_FILE */
 
 	nvt_mp_test_result_printed = 1;
 
@@ -1249,7 +1308,7 @@ static int32_t nvt_selftest_open(struct inode *inode, struct file *file)
 		 * Ex. nvt_pid = 500A
 		 *     mpcriteria = "novatek-mp-criteria-500A"
 		 */
-		snprintf(mpcriteria, PAGE_SIZE, "novatek-mp-criteria-%04X", ts->nvt_pid);
+		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
 
 		if (nvt_mp_parse_dt(np, mpcriteria)) {
 			mutex_unlock(&ts->lock);
@@ -1362,6 +1421,14 @@ static int32_t nvt_selftest_open(struct inode *inode, struct file *file)
 	return seq_open(file, &nvt_selftest_seq_ops);
 }
 
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_selftest_fops = {
+	.proc_open = nvt_selftest_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations nvt_selftest_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_selftest_open,
@@ -1369,6 +1436,7 @@ static const struct file_operations nvt_selftest_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 
 #ifdef CONFIG_OF
 /*******************************************************
@@ -1889,7 +1957,7 @@ static ssize_t nvt_shorttest_show(struct device *dev,
 		 * Ex. nvt_pid = 500A
 		 *     mpcriteria = "novatek-mp-criteria-500A"
 		 */
-		snprintf(mpcriteria, PAGE_SIZE, "novatek-mp-criteria-%04X", ts->nvt_pid);
+		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
 
 		if (nvt_mp_parse_dt(np, mpcriteria)) {
 			mutex_unlock(&ts->lock);
@@ -1989,7 +2057,7 @@ static ssize_t nvt_opentest_show(struct device *dev,
 		 * Ex. nvt_pid = 500A
 		 *     mpcriteria = "novatek-mp-criteria-500A"
 		 */
-		snprintf(mpcriteria, PAGE_SIZE, "novatek-mp-criteria-%04X", ts->nvt_pid);
+		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
 
 		if (nvt_mp_parse_dt(np, mpcriteria)) {
 			mutex_unlock(&ts->lock);
@@ -2088,7 +2156,7 @@ static ssize_t nvt_noisetest_show(struct device *dev,
 		 * Ex. nvt_pid = 500A
 		 *     mpcriteria = "novatek-mp-criteria-500A"
 		 */
-		snprintf(mpcriteria, PAGE_SIZE, "novatek-mp-criteria-%04X", ts->nvt_pid);
+		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
 
 		if (nvt_mp_parse_dt(np, mpcriteria)) {
 			mutex_unlock(&ts->lock);
@@ -2197,7 +2265,7 @@ static ssize_t nvt_selftest_show(struct device *dev,
 		 * Ex. nvt_pid = 500A
 		 *     mpcriteria = "novatek-mp-criteria-500A"
 		 */
-		snprintf(mpcriteria, PAGE_SIZE, "novatek-mp-criteria-%04X", ts->nvt_pid);
+		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
 
 		if (nvt_mp_parse_dt(np, mpcriteria)) {
 			mutex_unlock(&ts->lock);

@@ -21,11 +21,33 @@
 #include <linux/uaccess.h>
 #include <linux/version.h>
 
-#ifdef CONFIG_HAS_EARLYSUSPEND
+#if defined(CONFIG_DRM_PANEL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+#include <drm/drm_panel.h>
+#else
+#include <drm/drm_bridge.h>
+#include <drm/drm_device.h>
+#include <drm/drm_encoder.h>
+#include <drm/drm_modes.h>
+#include <drm/drm_panel.h>
+#endif
+#elif defined(CONFIG_DRM_MSM)
+#include <linux/msm_drm_notify.h>
+#elif defined(CONFIG_FB)
+#include <linux/notifier.h>
+#include <linux/fb.h>
+#elif defined(CONFIG_HAS_EARLYSUSPEND)
 #include <linux/earlysuspend.h>
 #endif
 
 #include "nt38350_mem_map.h"
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0)
+#define HAVE_PROC_OPS
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 9, 0)
+#define HAVE_SET_FS
+#endif
 
 #define NVT_DEBUG 1
 #define CONFIG_OF 1
@@ -78,6 +100,7 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #define NVT_TOUCH_EXT_PROC_INIT 0
 #define NVT_TOUCH_EXT_SYSFS 1
 #define NVT_TOUCH_MP 1
+#define NVT_SAVE_TEST_DATA_IN_FILE 1
 #define NVT_TOUCH_MP_PROC_INIT 0
 #define NVT_TOUCH_MP_SYSFS 1
 #define MT_PROTOCOL_B 1
@@ -118,14 +141,17 @@ struct nvt_ts_data {
 	struct delayed_work nvt_fwu_work;
 	uint16_t addr;
 	int8_t phys[32];
-#if defined(CONFIG_FB)
 #if defined(CONFIG_DRM_PANEL)
+#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 	struct notifier_block drm_panel_notif;
+#else
+	struct drm_bridge panel_bridge;
+	struct drm_connector *connector;
+#endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 	struct notifier_block drm_notif;
-#else
+#elif defined(CONFIG_FB)
 	struct notifier_block fb_notif;
-#endif
 #elif defined(CONFIG_HAS_EARLYSUSPEND)
 	struct early_suspend early_suspend;
 #endif

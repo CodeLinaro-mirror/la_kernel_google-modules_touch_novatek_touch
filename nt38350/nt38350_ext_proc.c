@@ -320,6 +320,14 @@ static int32_t nvt_fw_version_open(struct inode *inode, struct file *file)
 	return seq_open(file, &nvt_fw_version_seq_ops);
 }
 
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_fw_version_fops = {
+	.proc_open = nvt_fw_version_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations nvt_fw_version_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_fw_version_open,
@@ -327,6 +335,7 @@ static const struct file_operations nvt_fw_version_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 
 /*******************************************************
 Description:
@@ -414,6 +423,14 @@ static int32_t nvt_baseline_open(struct inode *inode, struct file *file)
 	return seq_open(file, &nvt_seq_ops);
 }
 
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_baseline_fops = {
+	.proc_open = nvt_baseline_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations nvt_baseline_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_baseline_open,
@@ -421,6 +438,7 @@ static const struct file_operations nvt_baseline_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 
 /*******************************************************
 Description:
@@ -472,6 +490,14 @@ static int32_t nvt_raw_open(struct inode *inode, struct file *file)
 	return seq_open(file, &nvt_seq_ops);
 }
 
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_raw_fops = {
+	.proc_open = nvt_raw_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations nvt_raw_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_raw_open,
@@ -479,6 +505,7 @@ static const struct file_operations nvt_raw_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 
 /*******************************************************
 Description:
@@ -530,6 +557,14 @@ static int32_t nvt_diff_open(struct inode *inode, struct file *file)
 	return seq_open(file, &nvt_seq_ops);
 }
 
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_diff_fops = {
+	.proc_open = nvt_diff_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations nvt_diff_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_diff_open,
@@ -537,6 +572,7 @@ static const struct file_operations nvt_diff_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 
 #if GOOGLE_TOUCH_EXT_PROC
 #define CMD_CHANGE_SCAN 0x1F
@@ -635,6 +671,14 @@ static int32_t nvt_reset_open(struct inode *inode, struct file *file)
 	return single_open(file, &nvt_reset_show, NULL);
 }
 
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_reset_fops = {
+	.proc_open = nvt_reset_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations nvt_reset_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_reset_open,
@@ -642,6 +686,7 @@ static const struct file_operations nvt_reset_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 
 /*******************************************************
 Description:
@@ -754,6 +799,15 @@ static ssize_t nvt_scan_mode_write(struct file *filp, const char __user *buffer,
 	return count;
 
 }
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_scan_mode_fops = {
+	.proc_open = nvt_scan_mode_open,
+	.proc_write = nvt_scan_mode_write,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations nvt_scan_mode_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_scan_mode_open,
@@ -762,6 +816,7 @@ static const struct file_operations nvt_scan_mode_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 
 
 /*******************************************************
@@ -866,6 +921,15 @@ static ssize_t nvt_hopping_freq_write(struct file *filp, const char __user *buff
 
 	return count;
 }
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_hopping_freq_fops = {
+	.proc_open = nvt_hopping_freq_open,
+	.proc_write = nvt_hopping_freq_write,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations nvt_hopping_freq_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_hopping_freq_open,
@@ -874,6 +938,7 @@ static const struct file_operations nvt_hopping_freq_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 
 /*******************************************************
 Description:
@@ -937,9 +1002,15 @@ static ssize_t nvt_sensing_write(struct file *filp, const char __user *buffer, s
 
 	return count;
 }
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_sensing_fops = {
+	.proc_write = nvt_sensing_write,
+};
+#else
 static const struct file_operations nvt_sensing_fops = {
 	.write = nvt_sensing_write,
 };
+#endif
 
 /*******************************************************
 Description:
@@ -958,6 +1029,14 @@ static int32_t nvt_trimid_open(struct inode *inode, struct file *file)
 	return single_open(file, &nvt_trimid_show, NULL);
 }
 
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_trimid_fops = {
+	.proc_open = nvt_trimid_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations nvt_trimid_fops = {
 	.owner = THIS_MODULE,
 	.open = nvt_trimid_open,
@@ -965,6 +1044,7 @@ static const struct file_operations nvt_trimid_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 
 /*******************************************************
 Description:
@@ -1103,6 +1183,15 @@ static ssize_t nvt_hitstory_event_write(struct file *filp, const char __user *bu
 	return count;
 }
 
+#ifdef HAVE_PROC_OPS
+static const struct proc_ops nvt_history_event_fops = {
+	.proc_write = nvt_hitstory_event_write,
+	.proc_open = nvt_history_event_open,
+	.proc_read = seq_read,
+	.proc_lseek = seq_lseek,
+	.proc_release = seq_release,
+};
+#else
 static const struct file_operations nvt_history_event_fops = {
 	.owner = THIS_MODULE,
 	.write = nvt_hitstory_event_write,
@@ -1111,6 +1200,7 @@ static const struct file_operations nvt_history_event_fops = {
 	.llseek = seq_lseek,
 	.release = seq_release,
 };
+#endif
 #endif
 /*******************************************************
 Description:
