@@ -31,6 +31,8 @@
 #define NVT_PRODUCT_ID		0x7806
 #define NVT_VERSION		0x0100
 
+#define INFO_BUF_SIZE		(64 + 1)
+
 #if defined(CONFIG_DRM_PANEL)
 #include <drm/drm_panel.h>
 #elif defined(CONFIG_DRM_MSM)
@@ -53,6 +55,9 @@
 #include <samsung/exynos_drm_connector.h>
 static void nvt_ts_suspend_work(struct work_struct *work);
 static void nvt_ts_resume_work(struct work_struct *work);
+#endif
+#ifdef GOOG_TOUCH_INTERFACE
+static const struct dev_pm_ops goog_pm_ops;
 #endif
 
 #if NVT_TOUCH_ESD_PROTECT
@@ -108,24 +113,43 @@ const uint16_t touch_key_array[TOUCH_KEY_NUM] = {
 };
 #endif
 
-const uint16_t gesture_key_array[] = {
-	KEY_POWER,  //GESTURE_WORD_C
-	KEY_POWER,  //GESTURE_WORD_W
-	KEY_POWER,  //GESTURE_WORD_V
 #if defined(CONFIG_SOC_GOOGLE)
-	KEY_WAKEUP,  //GESTURE_DOUBLE_CLICK
+const unsigned int gesture_keycode[GESTURE_ID_MAX] = {
+	[GESTURE_SINGLE_TAP] = KEY_WAKEUP,
+	[GESTURE_DOUBLE_TAP] = KEY_WAKEUP,
+};
 #else
-	KEY_POWER,  //GESTURE_DOUBLE_CLICK
+const unsigned int gesture_keycode[GESTURE_ID_MAX] = {
+	[GESTURE_WORD_C] = KEY_POWER,
+	[GESTURE_WORD_W] = KEY_POWER,
+	[GESTURE_SINGLE_TAP] = KEY_POWER,
+	[GESTURE_DOUBLE_TAP] = KEY_POWER,
+	[GESTURE_WORD_Z] = KEY_POWER,
+	[GESTURE_WORD_M] = KEY_POWER,
+	[GESTURE_WORD_O] = KEY_POWER,
+	[GESTURE_WORD_e] = KEY_POWER,
+	[GESTURE_WORD_S] = KEY_POWER,
+	[GESTURE_SLIDE_UP] = KEY_POWER,
+	[GESTURE_SLIDE_DOWN] = KEY_POWER,
+	[GESTURE_SLIDE_LEFT] = KEY_POWER,
+	[GESTURE_SLIDE_RIGHT] = KEY_POWER,
+};
 #endif
-	KEY_POWER,  //GESTURE_WORD_Z
-	KEY_POWER,  //GESTURE_WORD_M
-	KEY_POWER,  //GESTURE_WORD_O
-	KEY_POWER,  //GESTURE_WORD_e
-	KEY_POWER,  //GESTURE_WORD_S
-	KEY_POWER,  //GESTURE_SLIDE_UP
-	KEY_POWER,  //GESTURE_SLIDE_DOWN
-	KEY_POWER,  //GESTURE_SLIDE_LEFT
-	KEY_POWER,  //GESTURE_SLIDE_RIGHT
+
+const char *gesture_string[GESTURE_ID_MAX] = {
+	[GESTURE_WORD_C] = "Word-C",
+	[GESTURE_WORD_W] = "Word-W",
+	[GESTURE_SINGLE_TAP] = "Single Tap",
+	[GESTURE_DOUBLE_TAP] = "Double Tap",
+	[GESTURE_WORD_Z] = "Word-Z",
+	[GESTURE_WORD_M] = "Word-M",
+	[GESTURE_WORD_O] = "Word-O",
+	[GESTURE_WORD_e] = "Word-e",
+	[GESTURE_WORD_S] = "Word-S",
+	[GESTURE_SLIDE_UP] = "Slide UP",
+	[GESTURE_SLIDE_DOWN] = "Slide DOWN",
+	[GESTURE_SLIDE_LEFT] = "Slide LEFT",
+	[GESTURE_SLIDE_RIGHT] = "Slide UP",
 };
 
 #ifdef CONFIG_MTK_SPI
@@ -251,7 +275,7 @@ Description:
 return:
 	n.a.
 *******************************************************/
-static void nvt_irq_enable(bool enable)
+void nvt_irq_enable(bool enable)
 {
 	struct irq_desc *desc;
 
@@ -262,7 +286,7 @@ static void nvt_irq_enable(bool enable)
 		}
 	} else {
 		if (ts->irq_enabled) {
-			disable_irq(ts->client->irq);
+			disable_irq_nosync(ts->client->irq);
 			ts->irq_enabled = false;
 		}
 	}
@@ -838,8 +862,14 @@ info_retry:
 		}
 	}
 
-	/* Initialize heatmap mode. */
+	/* Initialize heatmap_host_cmd. */
+	ts->heatmap_host_cmd = HEATMAP_HOST_CMD_DISABLE;
 	nvt_set_heatmap_host_cmd(ts);
+
+#if NVT_TOUCH_EXT_API
+	/* Get DTTW initialized conf. */
+	nvt_get_dttw_conf();
+#endif
 
 	ret = 0;
 out:
@@ -1060,19 +1090,6 @@ static void nvt_flash_proc_deinit(void)
 }
 #endif
 
-#define GESTURE_WORD_C          12
-#define GESTURE_WORD_W          13
-#define GESTURE_WORD_V          14
-#define GESTURE_DOUBLE_CLICK    15
-#define GESTURE_WORD_Z          16
-#define GESTURE_WORD_M          17
-#define GESTURE_WORD_O          18
-#define GESTURE_WORD_e          19
-#define GESTURE_WORD_S          20
-#define GESTURE_SLIDE_UP        21
-#define GESTURE_SLIDE_DOWN      22
-#define GESTURE_SLIDE_LEFT      23
-#define GESTURE_SLIDE_RIGHT     24
 /* customized gesture id */
 #define DATA_PROTOCOL           30
 
@@ -1088,83 +1105,30 @@ return:
 *******************************************************/
 void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 {
-	uint32_t keycode = 0;
+	unsigned int keycode = 0;
 	uint8_t func_type = data[2];
 	uint8_t func_id = data[3];
 
-	/* support fw specifal data protocol */
+	/* support fw special data protocol */
 	if ((gesture_id == DATA_PROTOCOL) && (func_type == FUNCPAGE_GESTURE)) {
 		gesture_id = func_id;
-	} else if (gesture_id > DATA_PROTOCOL) {
-		NVT_ERR("gesture_id %d is invalid, func_type=%d, func_id=%d\n", gesture_id,
+	} else if (gesture_id > DATA_PROTOCOL || gesture_id >= GESTURE_ID_MAX) {
+		NVT_ERR("gesture_id %d is invalid, func_type %d, func_id %d\n", gesture_id,
 			func_type, func_id);
 		return;
 	}
 
-	NVT_LOG("gesture_id = %d\n", gesture_id);
-
-	switch (gesture_id) {
-	case GESTURE_WORD_C:
-		NVT_LOG("Gesture : Word-C.\n");
-		keycode = gesture_key_array[0];
-		break;
-	case GESTURE_WORD_W:
-		NVT_LOG("Gesture : Word-W.\n");
-		keycode = gesture_key_array[1];
-		break;
-	case GESTURE_WORD_V:
-		NVT_LOG("Gesture : Word-V.\n");
-		keycode = gesture_key_array[2];
-		break;
-	case GESTURE_DOUBLE_CLICK:
-		NVT_LOG("Gesture : Double Click.\n");
-		keycode = gesture_key_array[3];
-		break;
-	case GESTURE_WORD_Z:
-		NVT_LOG("Gesture : Word-Z.\n");
-		keycode = gesture_key_array[4];
-		break;
-	case GESTURE_WORD_M:
-		NVT_LOG("Gesture : Word-M.\n");
-		keycode = gesture_key_array[5];
-		break;
-	case GESTURE_WORD_O:
-		NVT_LOG("Gesture : Word-O.\n");
-		keycode = gesture_key_array[6];
-		break;
-	case GESTURE_WORD_e:
-		NVT_LOG("Gesture : Word-e.\n");
-		keycode = gesture_key_array[7];
-		break;
-	case GESTURE_WORD_S:
-		NVT_LOG("Gesture : Word-S.\n");
-		keycode = gesture_key_array[8];
-		break;
-	case GESTURE_SLIDE_UP:
-		NVT_LOG("Gesture : Slide UP.\n");
-		keycode = gesture_key_array[9];
-		break;
-	case GESTURE_SLIDE_DOWN:
-		NVT_LOG("Gesture : Slide DOWN.\n");
-		keycode = gesture_key_array[10];
-		break;
-	case GESTURE_SLIDE_LEFT:
-		NVT_LOG("Gesture : Slide LEFT.\n");
-		keycode = gesture_key_array[11];
-		break;
-	case GESTURE_SLIDE_RIGHT:
-		NVT_LOG("Gesture : Slide RIGHT.\n");
-		keycode = gesture_key_array[12];
-		break;
-	default:
-		break;
-	}
-
-	if (keycode > 0) {
+	if (gesture_id < GESTURE_ID_MAX)
+		keycode = gesture_keycode[gesture_id];
+	if (keycode) {
+		NVT_LOG("Gesture: %s(%d) triggered and report keycode(%d).\n",
+			gesture_string[gesture_id], gesture_id, keycode);
 		input_report_key(ts->input_dev, keycode, 1);
 		input_sync(ts->input_dev);
 		input_report_key(ts->input_dev, keycode, 0);
 		input_sync(ts->input_dev);
+	} else {
+		NVT_ERR("invalid gesture_id %d!\n", gesture_id);
 	}
 }
 
@@ -1490,6 +1454,10 @@ static int32_t nvt_ts_point_data_checksum(uint8_t *buf, uint8_t length)
 static enum power_supply_property pen_battery_props[] = {
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_CAPACITY,
+	POWER_SUPPLY_PROP_CAPACITY_LEVEL,
+#if NVT_TOUCH_EXT_USI
+	POWER_SUPPLY_PROP_SERIAL_NUMBER,
+#endif
 	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_SCOPE,
 };
@@ -1497,16 +1465,53 @@ static enum power_supply_property pen_battery_props[] = {
 static int pen_get_battery_property(struct power_supply *psy,
 		enum power_supply_property prop, union power_supply_propval *val)
 {
+	int low, capacity;
+
+	low = ts->pen_bat_capa & 0x80;
+	capacity = ts->pen_bat_capa & 0x7f;
+
 	switch (prop) {
 	case POWER_SUPPLY_PROP_PRESENT:
 		val->intval = 1;
 		break;
 
 	case POWER_SUPPLY_PROP_CAPACITY:
-		val->intval = (100 * (ts->pen_bat_capa - PEN_BATTERY_MIN) /
-			(PEN_BATTERY_MAX - PEN_BATTERY_MIN));
+		/* stylus doesn't support fuel gauge */
+		if (capacity == 127) {
+			if (low) /* low battery flag */
+				val->intval = 1;
+			else /* no low battery flag */
+				val->intval = 100;
+		} else { /* 1 ~ 100 */
+			val->intval = capacity;
+		}
 		break;
 
+	case POWER_SUPPLY_PROP_CAPACITY_LEVEL:
+		/* battery capacity is never updated */
+		if (capacity == 0) {
+			val->intval = POWER_SUPPLY_CAPACITY_LEVEL_NORMAL;
+			break;
+		}
+
+		if (low)
+			val->intval = POWER_SUPPLY_CAPACITY_LEVEL_CRITICAL;
+		else if (capacity != 100) /* 127, 1 ~ 99 */
+			val->intval = POWER_SUPPLY_CAPACITY_LEVEL_NORMAL;
+		else /* 100 */
+			val->intval = POWER_SUPPLY_CAPACITY_LEVEL_FULL;
+
+		break;
+
+#if NVT_TOUCH_EXT_USI
+	case POWER_SUPPLY_PROP_SERIAL_NUMBER:
+		/* the latest serial number */
+		mutex_lock(&ts->lock);
+		val->strval = ts->battery_serial_number_str;
+		mutex_unlock(&ts->lock);
+
+		break;
+#endif
 	case POWER_SUPPLY_PROP_STATUS:
 		val->intval = POWER_SUPPLY_STATUS_UNKNOWN;
 		break;
@@ -1522,7 +1527,7 @@ static int pen_get_battery_property(struct power_supply *psy,
 	return 0;
 }
 
-static struct power_supply *pen_setup_battery()
+static struct power_supply *pen_setup_battery(struct device *parent)
 {
 	int error;
 	struct power_supply_desc *psy_desc;
@@ -1540,7 +1545,7 @@ static struct power_supply *pen_setup_battery()
 	psy_desc->num_properties = ARRAY_SIZE(pen_battery_props);
 	psy_desc->get_property = pen_get_battery_property;
 
-	battery = power_supply_register(ts->pen_input_dev->dev.parent, psy_desc, NULL);
+	battery = power_supply_register(parent, psy_desc, NULL);
 	if (IS_ERR(battery)) {
 		error = PTR_ERR(battery);
 		kfree(psy_desc);
@@ -1557,6 +1562,120 @@ static void pen_clean_battery(struct power_supply *battery)
 
 	power_supply_unregister(battery);
 	kfree(psy_desc);
+}
+
+#if NVT_TOUCH_EXT_USI
+static void process_usi_responses(uint16_t info_buf_flags, const uint8_t *info_buf)
+{
+	uint32_t pen_serial_high;
+	uint32_t pen_serial_low;
+	uint8_t pen_bat_capa;
+
+	if (info_buf_flags & USI_GID_FLAG) {
+		nvt_usi_store_gid(info_buf + USI_GID_OFFSET);
+		nvt_usi_get_serial_number(&pen_serial_high, &pen_serial_low);
+		if (ts->pen_serial_high != pen_serial_high ||
+		    ts->pen_serial_low != pen_serial_low) {
+			int idx = 0;
+			int sz = sizeof(ts->battery_serial_number_str);
+
+			idx += scnprintf(ts->battery_serial_number_str + idx, sz - idx,
+					 "%08X", pen_serial_high);
+			idx += scnprintf(ts->battery_serial_number_str + idx, sz - idx,
+					 "%08X", pen_serial_low);
+
+			ts->pen_serial_high = pen_serial_high;
+			ts->pen_serial_low = pen_serial_low;
+
+			power_supply_changed(ts->pen_bat_psy);
+		}
+	}
+
+	if (info_buf_flags & USI_BATTERY_FLAG) {
+		nvt_usi_store_battery(info_buf + USI_BATTERY_OFFSET);
+		nvt_usi_get_battery(&pen_bat_capa);
+		if (ts->pen_bat_capa != pen_bat_capa) {
+			ts->pen_bat_capa = pen_bat_capa;
+			power_supply_changed(ts->pen_bat_psy);
+		}
+	}
+
+	if (info_buf_flags & USI_FW_VERSION_FLAG)
+		nvt_usi_store_fw_version(info_buf + USI_FW_VERSION_OFFSET);
+
+	if (info_buf_flags & USI_CAPABILITY_FLAG)
+		nvt_usi_store_capability(info_buf + USI_CAPABILITY_OFFSET);
+}
+#endif
+
+static struct input_dev *create_pen_input_device(uint16_t vid, uint16_t pid)
+{
+	struct input_dev *pen_input_dev;
+	int32_t ret = -1;
+
+	//---allocate pen input device---
+	pen_input_dev = input_allocate_device();
+	if (pen_input_dev == NULL) {
+		NVT_ERR("allocate pen input device failed\n");
+		return NULL;
+	}
+
+	//---set pen input device info.---
+	pen_input_dev->evbit[0] = BIT_MASK(EV_SYN) | BIT_MASK(EV_KEY) | BIT_MASK(EV_ABS);
+	pen_input_dev->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
+	pen_input_dev->keybit[BIT_WORD(BTN_TOOL_PEN)] |= BIT_MASK(BTN_TOOL_PEN);
+	//pen_input_dev->keybit[BIT_WORD(BTN_TOOL_RUBBER)] |= BIT_MASK(BTN_TOOL_RUBBER);
+	pen_input_dev->keybit[BIT_WORD(BTN_STYLUS)] |= BIT_MASK(BTN_STYLUS);
+	pen_input_dev->keybit[BIT_WORD(BTN_STYLUS2)] |= BIT_MASK(BTN_STYLUS2);
+	pen_input_dev->propbit[0] = BIT(INPUT_PROP_DIRECT);
+
+	if (ts->wgp_stylus) {
+		input_set_abs_params(pen_input_dev, ABS_X, 0, ts->touch_width * 2 - 1, 0, 0);
+		input_set_abs_params(pen_input_dev, ABS_Y, 0, ts->touch_height * 2 - 1, 0, 0);
+	} else {
+		input_set_abs_params(pen_input_dev, ABS_X, 0, ts->abs_x_max, 0, 0);
+		input_set_abs_params(pen_input_dev, ABS_Y, 0, ts->abs_y_max, 0, 0);
+	}
+	input_set_abs_params(pen_input_dev, ABS_PRESSURE, 0, PEN_PRESSURE_MAX, 0, 0);
+#ifdef PEN_DISTANCE_SUPPORT
+	input_set_abs_params(pen_input_dev, ABS_DISTANCE, 0, PEN_DISTANCE_MAX, 0, 0);
+#endif
+	input_set_abs_params(pen_input_dev, ABS_TILT_X, PEN_TILT_MIN, PEN_TILT_MAX, 0, 0);
+	input_set_abs_params(pen_input_dev, ABS_TILT_Y, PEN_TILT_MIN, PEN_TILT_MAX, 0, 0);
+
+#if NVT_TOUCH_EXT_USI
+	__set_bit(EV_MSC, pen_input_dev->evbit);
+	__set_bit(MSC_SERIAL, pen_input_dev->mscbit);
+#endif
+	pen_input_dev->name = ts->pen_name;
+	pen_input_dev->uniq = pen_input_dev->name;
+	pen_input_dev->phys = ts->pen_phys;
+	pen_input_dev->dev.parent = &ts->client->dev;
+	pen_input_dev->id.bustype = BUS_SPI;
+	pen_input_dev->id.vendor = vid;
+	pen_input_dev->id.product = pid;
+	pen_input_dev->id.version = NVT_VERSION;
+
+	//---register pen input device---
+	ret = input_register_device(pen_input_dev);
+	if (ret) {
+		NVT_ERR("register pen input device (%s) failed. ret=%d\n",
+			pen_input_dev->name, ret);
+		goto err_pen_input_register_device_failed;
+	}
+
+	ts->pen_input_idx = !ts->pen_input_idx;
+
+	return pen_input_dev;
+
+err_pen_input_register_device_failed:
+	input_free_device(pen_input_dev);
+	return NULL;
+}
+
+static void destroy_pen_input_device(struct input_dev *pen_input_dev)
+{
+	input_unregister_device(pen_input_dev);
 }
 
 static irqreturn_t nvt_ts_isr(int irq, void *handle)
@@ -1592,15 +1711,40 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	uint32_t pen_x = 0;
 	uint32_t pen_y = 0;
 	uint32_t pen_pressure = 0;
+#ifdef PEN_DISTANCE_SUPPORT
 	uint32_t pen_distance = 0;
+#endif
 	int8_t pen_tilt_x = 0;
 	int8_t pen_tilt_y = 0;
 	uint32_t pen_btn1 = 0;
 	uint32_t pen_btn2 = 0;
+	uint8_t touch_freq_index;
+	uint8_t pen_freq_index;
+#if NVT_TOUCH_EXT_USI
+	uint8_t info_buf[INFO_BUF_SIZE] = {0};
+	uint32_t pen_serial_low;
+	uint16_t info_buf_flags;
+	uint16_t pen_vid;
+	uint16_t pen_pid;
+#endif
+	char trace_tag[128];
+	ktime_t pen_ktime;
 
-	cpu_latency_qos_update_request(&ts->pm_qos_req, 100 /* usec */);
+	if (!ts->probe_done)
+		return IRQ_HANDLED;
 
-	if (ts->wkg_flag && ts->bTouchIsAwake == false)
+	if (ts->bTouchIsAwake == false && ts->irq_enabled == false) {
+#ifdef GOOG_TOUCH_INTERFACE
+		u32 locks = goog_pm_wake_get_locks(ts->gti);
+#else
+		u32 locks = 0;
+#endif
+		NVT_LOG("Skipping stray interrupt, locks %#x wkg_option %#x!\n",
+			locks, ts->wkg_option);
+		return IRQ_HANDLED;
+	}
+
+	if (ts->wkg_option != WAKEUP_GESTURE_OFF && ts->bTouchIsAwake == false)
 		pm_wakeup_event(&ts->input_dev->dev, 5 * MSEC_PER_SEC);
 	else
 		pm_wakeup_event(&ts->client->dev, MSEC_PER_SEC);
@@ -1656,11 +1800,10 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	}
 #endif /* POINT_DATA_CHECKSUM */
 
-	if (ts->wkg_flag && ts->bTouchIsAwake == false) {
+	if (ts->wkg_option != WAKEUP_GESTURE_OFF && ts->bTouchIsAwake == false) {
 		input_id = (uint8_t)(point_data[1] >> 3);
 		nvt_ts_wakeup_gesture_report(input_id, point_data);
 		mutex_unlock(&ts->lock);
-		cpu_latency_qos_update_request(&ts->pm_qos_req, PM_QOS_DEFAULT_VALUE);
 		return IRQ_HANDLED;
 	}
 
@@ -1706,6 +1849,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			input_w = (uint32_t)(point_data[position + 4]);
 			if (input_w == 0)
 				input_w = 1;
+#ifdef TOUCH_FORCE_NUM
 			if (i < 2) {
 				input_p = (uint32_t)(point_data[position + 5]) + (uint32_t)(
 						  point_data[i + 63] << 8);
@@ -1714,6 +1858,9 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			} else {
 				input_p = (uint32_t)(point_data[position + 5]);
 			}
+#else
+                        input_p = (uint32_t)(point_data[position + 5]);
+#endif
 			if (input_p == 0)
 				input_p = 1;
 
@@ -1859,6 +2006,12 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 		ts->pen_format_id = point_data[66];
 		if (ts->pen_format_id != 0xFF) {
 			if (ts->pen_format_id == 0x01) {
+				pen_ktime = ktime_get();
+				scnprintf(trace_tag, sizeof(trace_tag),
+					"stylus-active: IN_TS=%lld TS=%lld DELTA=%lld ns.\n",
+					ktime_to_ns(ts->timestamp), ktime_to_ns(pen_ktime),
+					ktime_to_ns(ktime_sub(pen_ktime, ts->timestamp)));
+				ATRACE_BEGIN(trace_tag);
 				// report pen data
 				pen_x = (uint32_t)(point_data[67] << 8) + (uint32_t)(point_data[68]);
 				pen_y = (uint32_t)(point_data[69] << 8) + (uint32_t)(point_data[70]);
@@ -1866,16 +2019,28 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 						       point_data[72]);
 				pen_tilt_x = (int32_t)point_data[73];
 				pen_tilt_y = (int32_t)point_data[74];
+#ifdef PEN_DISTANCE_SUPPORT
 				pen_distance = (uint32_t)(point_data[75] << 8) + (uint32_t)(
 						       point_data[76]);
+#endif
 				pen_btn1 = (uint32_t)(point_data[77] & 0x01);
 				pen_btn2 = (uint32_t)((point_data[77] >> 1) & 0x01);
-				if (ts->pen_bat_capa != (uint32_t)point_data[78]) {
-					ts->pen_bat_capa = (uint32_t)point_data[78];
-					power_supply_changed(ts->pen_bat_psy);
-				}
 //				printk("x=%d,y=%d,p=%d,tx=%d,ty=%d,d=%d,b1=%d,b2=%d,bat=%d\n", pen_x, pen_y, pen_pressure,
 //						pen_tilt_x, pen_tilt_y, pen_distance, pen_btn1, pen_btn2, pen_battery);
+
+				input_set_timestamp(ts->pen_input_dev, ts->timestamp);
+
+				/* Snapshot some stylus context information for
+				 * offload
+				 */
+				ts->pen_active = 1;
+#ifdef GOOG_TOUCH_INTERFACE
+				ts->pen_offload_coord.status = COORD_STATUS_PEN;
+				ts->pen_offload_coord.x = pen_x;
+				ts->pen_offload_coord.y = pen_y;
+				ts->pen_offload_coord.pressure = pen_pressure;
+#endif
+				ts->pen_offload_coord_timestamp = ts->timestamp;
 
 				input_report_abs(ts->pen_input_dev, ABS_X, pen_x);
 				input_report_abs(ts->pen_input_dev, ABS_Y, pen_y);
@@ -1883,40 +2048,117 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 				input_report_key(ts->pen_input_dev, BTN_TOUCH, !!pen_pressure);
 				input_report_abs(ts->pen_input_dev, ABS_TILT_X, pen_tilt_x);
 				input_report_abs(ts->pen_input_dev, ABS_TILT_Y, pen_tilt_y);
+#ifdef PEN_DISTANCE_SUPPORT
 				input_report_abs(ts->pen_input_dev, ABS_DISTANCE, pen_distance);
+#endif
 				input_report_key(ts->pen_input_dev, BTN_TOOL_PEN, 1);
 				input_report_key(ts->pen_input_dev, BTN_STYLUS, pen_btn1);
 				input_report_key(ts->pen_input_dev, BTN_STYLUS2, pen_btn2);
+#if NVT_TOUCH_EXT_USI
+				/*
+				 * Input Subsystem doesn't support 64bits serial number.
+				 * So we only reports the lower 32bit.
+				 */
+				if (!nvt_usi_get_serial_number(NULL, &pen_serial_low))
+					input_event(ts->pen_input_dev, EV_MSC,
+						    MSC_SERIAL, pen_serial_low);
+#endif
+				input_sync(ts->pen_input_dev);
+#if NVT_TOUCH_EXT_USI
+				info_buf_flags = point_data[63] + (point_data[64] << 8);
+
+				if (info_buf_flags) {
+					nvt_set_page(ts->mmap->EB_INFO_ADDR);
+					info_buf[0] = ts->mmap->EB_INFO_ADDR & 0x7F;
+					CTP_SPI_READ(ts->client, info_buf, INFO_BUF_SIZE);
+					nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
+
+					process_usi_responses(info_buf_flags, info_buf);
+				}
+#endif
+				ATRACE_END();
 			} else if (ts->pen_format_id == 0xF0) {
 				// report Pen ID
 			} else {
 				NVT_ERR("Unknown pen format id!\n");
 				goto XFER_ERROR;
 			}
-		} else { // pen_format_id = 0xFF, i.e. no pen present
+		} else if (ts->pen_active) { // pen_format_id = 0xFF and a pen was reporting
+			pen_ktime = ktime_get();
+			scnprintf(trace_tag, sizeof(trace_tag),
+				"stylus-inactive: IN_TS=%lld TS=%lld DELTA=%lld ns.\n",
+				ktime_to_ns(ts->timestamp), ktime_to_ns(pen_ktime),
+				ktime_to_ns(ktime_sub(pen_ktime, ts->timestamp)));
+			ATRACE_BEGIN(trace_tag);
+			input_set_timestamp(ts->pen_input_dev, ts->timestamp);
+
+			/* Snapshot some stylus context information for offload */
+			ts->pen_active = 0;
+			ts->pen_offload_coord_timestamp = ts->timestamp;
+#ifdef GOOG_TOUCH_INTERFACE
+			memset(&ts->pen_offload_coord, 0,
+			       sizeof(ts->pen_offload_coord));
+#endif
 			input_report_abs(ts->pen_input_dev, ABS_X, 0);
 			input_report_abs(ts->pen_input_dev, ABS_Y, 0);
 			input_report_abs(ts->pen_input_dev, ABS_PRESSURE, 0);
 			input_report_abs(ts->pen_input_dev, ABS_TILT_X, 0);
 			input_report_abs(ts->pen_input_dev, ABS_TILT_Y, 0);
-			input_report_abs(ts->pen_input_dev, ABS_DISTANCE, 0);
+#ifdef PEN_DISTANCE_SUPPORT
+			input_report_abs(ts->pen_input_dev, ABS_DISTANCE, PEN_DISTANCE_MAX);
+#endif
 			input_report_key(ts->pen_input_dev, BTN_TOUCH, 0);
 			input_report_key(ts->pen_input_dev, BTN_TOOL_PEN, 0);
 			input_report_key(ts->pen_input_dev, BTN_STYLUS, 0);
 			input_report_key(ts->pen_input_dev, BTN_STYLUS2, 0);
-		}
+#if NVT_TOUCH_EXT_USI
+			if (!nvt_usi_get_serial_number(NULL, &pen_serial_low))
+				input_event(ts->pen_input_dev, EV_MSC, MSC_SERIAL, pen_serial_low);
+#endif
+			input_sync(ts->pen_input_dev);
+#if NVT_TOUCH_EXT_USI
+			if (!nvt_usi_get_vid_pid(&pen_vid, &pen_pid) &&
+			    (ts->pen_vid != pen_vid || ts->pen_pid != pen_pid)) {
+				struct input_dev *new_pen_input_dev;
 
-		input_sync(ts->pen_input_dev);
+				ts->pen_vid = pen_vid;
+				ts->pen_pid = pen_pid;
+
+				new_pen_input_dev = create_pen_input_device(pen_vid, pen_pid);
+
+				if (!new_pen_input_dev) {
+					NVT_ERR("create pen input device failed.\n");
+				} else {
+					destroy_pen_input_device(ts->pen_input_dev);
+					ts->pen_input_dev = new_pen_input_dev;
+				}
+			}
+
+			nvt_usi_clear_stylus_read_map();
+#endif
+			ATRACE_END();
+		}
 	} /* if (ts->pen_support) */
 
-
-	/* google input process at the end of IRQ. */
-	goog_input_process(ts->gti);
+	/* Check any sensing freq hopping for touch or stylus. */
+#if (TOUCH_KEY_NUM == 0)
+	touch_freq_index = (point_data[62] & 0x70) >> 4;
+	pen_freq_index = (point_data[62] & 0x80) >> 7;
+	if (ts->touch_freq_index != touch_freq_index) {
+		NVT_LOG("Touch freq hopping from %d to %d!\n",
+			ts->touch_freq_index, touch_freq_index);
+		ts->touch_freq_index = touch_freq_index;
+	}
+	if (ts->pen_freq_index != pen_freq_index) {
+		NVT_LOG("Pen freq hopping from %d to %d!\n",
+			ts->pen_freq_index, pen_freq_index);
+		ts->pen_freq_index = pen_freq_index;
+	}
+#endif
 
 XFER_ERROR:
 
 	mutex_unlock(&ts->lock);
-	cpu_latency_qos_update_request(&ts->pm_qos_req, PM_QOS_DEFAULT_VALUE);
 	return IRQ_HANDLED;
 }
 
@@ -2088,7 +2330,7 @@ return:
 static int32_t nvt_ts_probe(struct spi_device *client)
 {
 	int32_t ret = 0;
-#if (TOUCH_KEY_NUM || WAKEUP_GESTURE)
+#if (TOUCH_KEY_NUM || WAKEUP_GESTURE_DEFAULT)
 	int32_t retry = 0;
 #endif
 #ifdef CONFIG_OF
@@ -2257,15 +2499,16 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	ts->input_dev->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
 	ts->input_dev->propbit[0] = BIT(INPUT_PROP_DIRECT);
 	ts->report_protocol = REPORT_PROTOCOL_B;
-#if WAKEUP_GESTURE
-	ts->wkg_flag = 1;
+#if WAKEUP_GESTURE_DEFAULT
+	ts->wkg_default = WAKEUP_GESTURE_DEFAULT;
+	ts->wkg_option = WAKEUP_GESTURE_DEFAULT;
 #endif
 
 	if (ts->report_protocol == REPORT_PROTOCOL_B)
 		input_mt_init_slots(ts->input_dev, ts->max_touch_num, 0);
 
 	input_set_abs_params(ts->input_dev, ABS_MT_PRESSURE, 0,
-			TOUCH_FORCE_NUM, 0, 0);    //pressure = TOUCH_FORCE_NUM
+			MT_PRESSURE_MAX, 0, 0);
 
 #if NVT_MT_CUSTOM
 	input_set_abs_params(ts->input_dev, ABS_MT_CUSTOM, 0, 0x8, 0, 0);
@@ -2296,14 +2539,13 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	}
 #endif
 
-#if WAKEUP_GESTURE
+#if WAKEUP_GESTURE_DEFAULT
 	for (retry = 0;
-	     retry < (sizeof(gesture_key_array) / sizeof(gesture_key_array[0]));
+	     retry < ARRAY_SIZE(gesture_keycode);
 	     retry++) {
-		input_set_capability(ts->input_dev, EV_KEY, gesture_key_array[retry]);
+		if (gesture_keycode[retry])
+			input_set_capability(ts->input_dev, EV_KEY, gesture_keycode[retry]);
 	}
-#elif defined(CONFIG_SOC_GOOGLE)
-	input_set_capability(ts->input_dev, EV_KEY, KEY_WAKEUP);
 #endif
 
 	snprintf(ts->phys, sizeof(ts->phys), "input/ts");
@@ -2325,65 +2567,25 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	}
 
 	if (ts->pen_support) {
-		//---allocate pen input device---
-		ts->pen_input_dev = input_allocate_device();
-		if (ts->pen_input_dev == NULL) {
-			NVT_ERR("allocate pen input device failed\n");
-			ret = -ENOMEM;
-			goto err_pen_input_dev_alloc_failed;
-		}
-
-		//---set pen input device info.---
-		ts->pen_input_dev->evbit[0] = BIT_MASK(EV_SYN) | BIT_MASK(
-						      EV_KEY) | BIT_MASK(EV_ABS);
-		ts->pen_input_dev->keybit[BIT_WORD(BTN_TOUCH)] = BIT_MASK(BTN_TOUCH);
-		ts->pen_input_dev->keybit[BIT_WORD(BTN_TOOL_PEN)] |= BIT_MASK(
-					BTN_TOOL_PEN);
-		//ts->pen_input_dev->keybit[BIT_WORD(BTN_TOOL_RUBBER)] |= BIT_MASK(BTN_TOOL_RUBBER);
-		ts->pen_input_dev->keybit[BIT_WORD(BTN_STYLUS)] |= BIT_MASK(BTN_STYLUS);
-		ts->pen_input_dev->keybit[BIT_WORD(BTN_STYLUS2)] |= BIT_MASK(BTN_STYLUS2);
-		ts->pen_input_dev->propbit[0] = BIT(INPUT_PROP_DIRECT);
-
-		if (ts->wgp_stylus) {
-			input_set_abs_params(ts->pen_input_dev, ABS_X, 0,
-				ts->touch_width * 2 - 1, 0, 0);
-			input_set_abs_params(ts->pen_input_dev, ABS_Y, 0,
-				ts->touch_height * 2 - 1, 0, 0);
-		} else {
-			input_set_abs_params(ts->pen_input_dev, ABS_X, 0, ts->abs_x_max, 0, 0);
-			input_set_abs_params(ts->pen_input_dev, ABS_Y, 0, ts->abs_y_max, 0, 0);
-		}
-		input_set_abs_params(ts->pen_input_dev, ABS_PRESSURE, 0, PEN_PRESSURE_MAX,
-				     0, 0);
-		input_set_abs_params(ts->pen_input_dev, ABS_DISTANCE, 0, PEN_DISTANCE_MAX,
-				     0, 0);
-		input_set_abs_params(ts->pen_input_dev, ABS_TILT_X, PEN_TILT_MIN,
-				     PEN_TILT_MAX, 0, 0);
-		input_set_abs_params(ts->pen_input_dev, ABS_TILT_Y, PEN_TILT_MIN,
-				     PEN_TILT_MAX, 0, 0);
-
 		snprintf(ts->pen_phys, sizeof(ts->pen_phys), "input/pen");
-		ts->pen_input_dev->name = NVT_PEN_NAME;
-		ts->pen_input_dev->uniq = ts->pen_input_dev->name;
-		ts->pen_input_dev->phys = ts->pen_phys;
-		ts->pen_input_dev->dev.parent = &client->dev;
-		ts->pen_input_dev->id.bustype = BUS_SPI;
-		ts->pen_input_dev->id.vendor = NVT_VENDOR_ID;
-		ts->pen_input_dev->id.product = NVT_PRODUCT_ID;
-		ts->pen_input_dev->id.version = NVT_VERSION;
+		snprintf(ts->pen_name, sizeof(ts->pen_name), NVT_PEN_NAME);
 
-		//---register pen input device---
-		ret = input_register_device(ts->pen_input_dev);
-		if (ret) {
-			NVT_ERR("register pen input device (%s) failed. ret=%d\n",
-				ts->pen_input_dev->name, ret);
-			goto err_pen_input_register_device_failed;
-		}
-
-		ts->pen_bat_psy = pen_setup_battery();
+		ts->pen_bat_psy = pen_setup_battery(&client->dev);
 		if (ts->pen_bat_psy == NULL) {
 			NVT_ERR("register pen battery failed.\n");
 			goto err_pen_setup_battery_failed;
+		}
+
+		/*
+		 * Use 0xFFFF as the initial VID/PID so we can create new evdev
+		 * for the first stroke after boot.
+		 */
+		ts->pen_vid = 0xFFFF;
+		ts->pen_pid = 0xFFFF;
+		ts->pen_input_dev = create_pen_input_device(ts->pen_vid, ts->pen_pid);
+		if (!ts->pen_input_dev) {
+			NVT_ERR("create pen input device failed.\n");
+			goto err_create_pen_input_device_failed;
 		}
 	} /* if (ts->pen_support) */
 
@@ -2391,20 +2593,31 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 	ts->gti = goog_touch_interface_probe(ts, &ts->client->dev,
 					ts->input_dev, nvt_callback, NULL);
 	if (ts->gti == NULL) {
-		NVT_ERR("offload probe failed. ret=%d!\n", ret);
+		NVT_ERR("goog_touch_interface probe failed. ret=%d!\n", ret);
 		goto err_goog_touch_interface;
 	}
-
-	/* init pm_qos. */
-	cpu_latency_qos_add_request(&ts->pm_qos_req, PM_QOS_DEFAULT_VALUE);
+#ifdef GOOG_TOUCH_INTERFACE
+	ret = goog_pm_register_notification(ts->gti, &goog_pm_ops);
+	if (ret) {
+		NVT_ERR("pm register failed. ret=%d!\n", ret);
+		goto err_goog_pm_register;
+	}
+#endif
 
 	//---set int-pin & request irq---
 	client->irq = gpio_to_irq(ts->irq_gpio);
 	if (client->irq) {
 		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
 		ts->irq_enabled = true;
-		ret = request_threaded_irq(client->irq, nvt_ts_isr, nvt_ts_work_func,
-					   ts->int_trigger_type | IRQF_ONESHOT, NVT_SPI_NAME, ts);
+#ifdef GOOG_TOUCH_INTERFACE
+		ret = goog_request_threaded_irq(ts->gti, client->irq,
+				nvt_ts_isr, nvt_ts_work_func,
+				ts->int_trigger_type | IRQF_ONESHOT, NVT_SPI_NAME, ts);
+#else
+		ret = request_threaded_irq(client->irq,
+				nvt_ts_isr, nvt_ts_work_func,
+				ts->int_trigger_type | IRQF_ONESHOT, NVT_SPI_NAME, ts);
+#endif
 		if (ret != 0) {
 			NVT_ERR("request irq failed. ret=%d\n", ret);
 			goto err_int_request_failed;
@@ -2414,7 +2627,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 		}
 	}
 
-#if WAKEUP_GESTURE
+#if WAKEUP_GESTURE_DEFAULT
 	device_init_wakeup(&ts->input_dev->dev, 1);
 #endif
 
@@ -2532,8 +2745,6 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 #if defined(CONFIG_SOC_GOOGLE)
 	if (device_init_wakeup(&ts->client->dev, true))
 		NVT_ERR("failed to init wakeup dev!\n");
-	/* Assume screen is on throughout probe */
-	ts->bus_refmask = NVT_BUS_REF_SCREEN_ON;
 #endif
 
 	ts->bTouchIsAwake = true;
@@ -2543,6 +2754,7 @@ static int32_t nvt_ts_probe(struct spi_device *client)
 
 	nvt_irq_enable(true);
 
+	ts->probe_done = true;
 	return 0;
 
 #if defined(CONFIG_FB)
@@ -2592,27 +2804,23 @@ err_create_nvt_esd_check_wq_failed:
 	}
 err_create_nvt_fwu_wq_failed:
 #endif
-#if WAKEUP_GESTURE
+#if WAKEUP_GESTURE_DEFAULT
 	device_init_wakeup(&ts->input_dev->dev, 0);
 #endif
 	free_irq(client->irq, ts);
 err_int_request_failed:
-	cpu_latency_qos_remove_request(&ts->pm_qos_req);
+#ifdef GOOG_TOUCH_INTERFACE
+	goog_pm_unregister_notification(ts->gti);
+err_goog_pm_register:
+#endif
 	goog_touch_interface_remove(ts->gti);
 err_goog_touch_interface:
+	destroy_pen_input_device(ts->pen_input_dev);
+	ts->pen_input_dev = NULL;
+err_create_pen_input_device_failed:
 	pen_clean_battery(ts->pen_bat_psy);
 	ts->pen_bat_psy = NULL;
 err_pen_setup_battery_failed:
-	if (ts->pen_support)
-		input_unregister_device(ts->pen_input_dev);
-err_pen_input_register_device_failed:
-	if (ts->pen_support) {
-		if (ts->pen_input_dev) {
-			input_free_device(ts->pen_input_dev);
-			ts->pen_input_dev = NULL;
-		}
-	}
-err_pen_input_dev_alloc_failed:
 	input_unregister_device(ts->input_dev);
 err_input_register_device_failed:
 	if (ts->input_dev) {
@@ -2711,15 +2919,17 @@ static int32_t nvt_ts_remove(struct spi_device *client)
 		nvt_fwu_wq = NULL;
 	}
 #endif
-#if WAKEUP_GESTURE
+#if WAKEUP_GESTURE_DEFAULT
 	device_init_wakeup(&ts->input_dev->dev, 0);
 #endif
 
 	nvt_irq_enable(false);
 	free_irq(client->irq, ts);
 
+#ifdef GOOG_TOUCH_INTERFACE
+	goog_pm_unregister_notification(ts->gti);
+#endif
 	goog_touch_interface_remove(ts->gti);
-	cpu_latency_qos_remove_request(&ts->pm_qos_req);
 
 	mutex_destroy(&ts->bus_mutex);
 	mutex_destroy(&ts->xbuf_lock);
@@ -2819,7 +3029,7 @@ static void nvt_ts_shutdown(struct spi_device *client)
 		nvt_fwu_wq = NULL;
 	}
 #endif
-#if WAKEUP_GESTURE
+#if WAKEUP_GESTURE_DEFAULT
 	device_init_wakeup(&ts->input_dev->dev, 0);
 #endif
 }
@@ -2832,10 +3042,15 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_suspend(struct device *dev)
+int nvt_ts_suspend(struct device *dev)
 {
 	uint8_t buf[4] = {0};
+#ifndef GOOG_TOUCH_INTERFACE
 	uint32_t i = 0;
+#endif
+#if NVT_TOUCH_EXT_USI
+	uint32_t pen_serial_low;
+#endif
 
 	if (!ts->bTouchIsAwake) {
 		NVT_LOG("Touch is already suspend\n");
@@ -2854,7 +3069,7 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	/* Initialize heatmap_host_cmd to force sending again after resume. */
 	ts->heatmap_host_cmd = HEATMAP_HOST_CMD_DISABLE;
 
-	if (!ts->wkg_flag)
+	if (ts->wkg_option == WAKEUP_GESTURE_OFF)
 		nvt_irq_enable(false);
 
 	reinit_completion(&ts->bus_resumed);
@@ -2875,9 +3090,10 @@ static int32_t nvt_ts_suspend(struct device *dev)
 	}
 	nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
 
+#ifndef GOOG_TOUCH_INTERFACE
 	/* release all touches */
 	goog_input_lock(ts->gti);
-	goog_input_set_timestamp(ts->gti, ts->input_dev, KTIME_RELEASE_ALL);
+	goog_input_set_timestamp(ts->gti, ts->input_dev, ktime_get());
 	if (ts->report_protocol == REPORT_PROTOCOL_B) {
 		for (i = 0; i < ts->max_touch_num; i++) {
 			goog_input_mt_slot(ts->gti, ts->input_dev, i);
@@ -2893,46 +3109,45 @@ static int32_t nvt_ts_suspend(struct device *dev)
 
 	goog_input_sync(ts->gti, ts->input_dev);
 	goog_input_unlock(ts->gti);
+#endif
 
 	/* release pen event */
 	if (ts->pen_support) {
+		input_set_timestamp(ts->pen_input_dev, ktime_get());
 		input_report_abs(ts->pen_input_dev, ABS_X, 0);
 		input_report_abs(ts->pen_input_dev, ABS_Y, 0);
 		input_report_abs(ts->pen_input_dev, ABS_PRESSURE, 0);
 		input_report_abs(ts->pen_input_dev, ABS_TILT_X, 0);
 		input_report_abs(ts->pen_input_dev, ABS_TILT_Y, 0);
-		input_report_abs(ts->pen_input_dev, ABS_DISTANCE, 0);
+#ifdef PEN_DISTANCE_SUPPORT
+		input_report_abs(ts->pen_input_dev, ABS_DISTANCE, PEN_DISTANCE_MAX);
+#endif
 		input_report_key(ts->pen_input_dev, BTN_TOUCH, 0);
 		input_report_key(ts->pen_input_dev, BTN_TOOL_PEN, 0);
 		input_report_key(ts->pen_input_dev, BTN_STYLUS, 0);
 		input_report_key(ts->pen_input_dev, BTN_STYLUS2, 0);
+#if NVT_TOUCH_EXT_USI
+		if (!nvt_usi_get_serial_number(NULL, &pen_serial_low))
+			input_event(ts->pen_input_dev, EV_MSC, MSC_SERIAL, pen_serial_low);
+#endif
 		input_sync(ts->pen_input_dev);
+
+		ts->pen_active = 0;
+		ts->pen_offload_coord_timestamp = ts->timestamp;
+#ifdef GOOG_TOUCH_INTERFACE
+		memset(&ts->pen_offload_coord, 0,
+				sizeof(ts->pen_offload_coord));
+#endif
+#if NVT_TOUCH_EXT_USI
+		nvt_usi_clear_stylus_read_map();
+#endif
 	}
 
-#if WAKEUP_GESTURE
-	if (ts->wkg_flag) {
-		switch (nvt_set_dttw(ts->wkg_flag)) {
-		case 1:
-			NVT_LOG("DTTW conf: area max/min %d %d, contact max/min %d %d.\n",
-				ts->dttw_touch_area_max, ts->dttw_touch_area_min,
-				ts->dttw_contact_duration_max, ts->dttw_contact_duration_min);
-			NVT_LOG("DTTW conf: tap offset %d, gap max/min %d %d.\n",
-				ts->dttw_tap_offset,
-				ts->dttw_tap_gap_duration_max, ts->dttw_tap_gap_duration_min);
-			NVT_LOG("DTTW conf: motion %d, edge %d.\n",
-				ts->dttw_motion_tolerance, ts->dttw_detection_window_edge);
-			break;
-		case 0:
-			NVT_LOG("DTTW conf: off.\n");
-			break;
-		default:
-			NVT_ERR("DTTW conf: failed to setup.\n");
-			break;
-		}
-	}
+#if WAKEUP_GESTURE_DEFAULT
+	nvt_set_dttw(false);
 #endif
 
-	if (ts->wkg_flag) {
+	if (ts->wkg_option != WAKEUP_GESTURE_OFF) {
 		//---write command to enter "wakeup gesture mode"---
 		buf[0] = EVENT_MAP_HOST_CMD;
 		buf[1] = 0x13;
@@ -2949,9 +3164,8 @@ static int32_t nvt_ts_suspend(struct device *dev)
 
 	mutex_unlock(&ts->lock);
 
-
 #if defined(CONFIG_SOC_GOOGLE)
-	if (!ts->wkg_flag)
+	if (ts->wkg_option == WAKEUP_GESTURE_OFF)
 		nvt_pinctrl_configure(ts, false);
 #else
 	msleep(50);
@@ -2969,7 +3183,7 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_resume(struct device *dev)
+int nvt_ts_resume(struct device *dev)
 {
 	if (ts->bTouchIsAwake) {
 		NVT_LOG("Touch is already resume\n");
@@ -2994,7 +3208,7 @@ static int32_t nvt_ts_resume(struct device *dev)
 		nvt_check_fw_reset_state(RESET_STATE_REK);
 	}
 
-	if (!ts->wkg_flag)
+	if (ts->wkg_option == WAKEUP_GESTURE_OFF)
 		nvt_irq_enable(true);
 
 #if NVT_TOUCH_ESD_PROTECT
@@ -3034,7 +3248,6 @@ static void nvt_ts_suspend_work(struct work_struct *work)
 	struct nvt_ts_data *ts = container_of(work, struct nvt_ts_data, suspend_work.work);
 
 	nvt_ts_suspend(&ts->client->dev);
-	goog_notify_vendor_dev_pm_state_done(ts->gti, GTI_VENDOR_DEV_SUSPEND);
 }
 
 static void nvt_ts_resume_work(struct work_struct *work)
@@ -3042,7 +3255,6 @@ static void nvt_ts_resume_work(struct work_struct *work)
 	struct nvt_ts_data *ts = container_of(work, struct nvt_ts_data, resume_work.work);
 
 	nvt_ts_resume(&ts->client->dev);
-	goog_notify_vendor_dev_pm_state_done(ts->gti, GTI_VENDOR_DEV_RESUME);
 }
 #endif
 
@@ -3179,6 +3391,12 @@ static struct of_device_id nvt_match_table[] = {
 static const struct dev_pm_ops nvt_ts_dev_pm_ops = {
 	.suspend = nvt_ts_pm_suspend,
 	.resume = nvt_ts_pm_resume,
+};
+#endif
+#ifdef GOOG_TOUCH_INTERFACE
+static const struct dev_pm_ops goog_pm_ops = {
+	.suspend = nvt_ts_suspend,
+	.resume = nvt_ts_resume,
 };
 #endif
 

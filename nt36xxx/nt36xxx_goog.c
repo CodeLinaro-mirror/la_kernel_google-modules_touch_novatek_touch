@@ -8,7 +8,6 @@
 #include <linux/input/mt.h>
 #include <samsung/exynos_drm_connector.h> /* to_exynos_connector_state() */
 
-
 void nvt_heatmap_decode(
 		const uint8_t *in, const uint32_t in_sz,
 		const uint8_t *out, const uint32_t out_sz)
@@ -150,47 +149,227 @@ int nvt_get_channel_data(void *private_data,
 	return ret;
 }
 
+int nvt_test_mode_read(struct nvt_ts_data *ts, struct gti_sensor_data_cmd *cmd)
+{
+	char trace_tag[128];
+	int ret = 0;
+
+	scnprintf(trace_tag, sizeof(trace_tag), "%s: type=%#x\n",
+		__func__, cmd->type);
+	ATRACE_BEGIN(trace_tag);
+
+	NVT_DBG("++\n");
+	if (mutex_lock_interruptible(&ts->lock)) {
+		ret = -ERESTARTSYS;
+		goto err_read;
+	}
+
+#if NVT_TOUCH_ESD_PROTECT
+	nvt_esd_check_enable(false);
+#endif /* #if NVT_TOUCH_ESD_PROTECT */
+
+	if (nvt_clear_fw_status()) {
+		ret = -EAGAIN;
+		goto err_read;
+	}
+
+	nvt_change_mode(TEST_MODE_2);
+
+	if (nvt_check_fw_status()) {
+		ret = -EAGAIN;
+		goto err_read;
+	}
+
+	if (nvt_get_fw_info()) {
+		ret = -EAGAIN;
+		goto err_read;
+	}
+
+	switch (cmd->type) {
+	case GTI_SENSOR_DATA_TYPE_MS_RAW:
+		if (nvt_get_fw_pipe() == 0)
+			nvt_read_mdata(ts->mmap->RAW_PIPE0_ADDR, ts->mmap->RAW_BTN_PIPE0_ADDR);
+		else
+			nvt_read_mdata(ts->mmap->RAW_PIPE1_ADDR, ts->mmap->RAW_BTN_PIPE1_ADDR);
+		break;
+	case GTI_SENSOR_DATA_TYPE_MS_BASELINE:
+		nvt_read_mdata(ts->mmap->BASELINE_ADDR, ts->mmap->BASELINE_BTN_ADDR);
+		break;
+	case GTI_SENSOR_DATA_TYPE_MS_DIFF:
+		if (nvt_get_fw_pipe() == 0)
+			nvt_read_mdata(ts->mmap->DIFF_PIPE0_ADDR, ts->mmap->DIFF_BTN_PIPE0_ADDR);
+		else
+			nvt_read_mdata(ts->mmap->DIFF_PIPE1_ADDR, ts->mmap->DIFF_BTN_PIPE1_ADDR);
+		break;
+	default:
+		NVT_ERR("invalid type %#x.\n", cmd->type);
+		ret = -ENODATA;
+		break;
+	}
+
+err_read:
+	nvt_change_mode(NORMAL_MODE);
+	if (ret == -EAGAIN) {
+		NVT_LOG("Reload FW to recover unexcepted return!");
+		nvt_update_firmware(get_fw_name(), 1);
+	}
+	mutex_unlock(&ts->lock);
+	NVT_DBG("--, ret(%d)\n", ret);
+
+	ATRACE_END();
+	return ret;
+}
+
+
 int nvt_callback(void *private_data,
 		enum gti_cmd_type cmd_type, struct gti_union_cmd_data *cmd)
 {
 	int ret = -EOPNOTSUPP;
 	struct nvt_ts_data *ts = (struct nvt_ts_data *)private_data;
+	static bool grip_enabled;
+	static bool palm_enabled;
+	static bool sensing_enabled = true;
+	static bool display_state_on = true;
 
 	switch (cmd_type) {
+	case GTI_CMD_PING:
+		ret = -EOPNOTSUPP;
+		break;
+
+	case GTI_CMD_RESET:
+		ret = nvt_update_firmware(get_fw_name(), 1);
+		break;
+
+	case GTI_CMD_SELFTEST: {
+		int buf_idx = 0;
+		char *buf = cmd->selftest_cmd.buffer;
+		size_t size = sizeof(cmd->selftest_cmd.buffer);
+
+		cmd->selftest_cmd.result = GTI_SELFTEST_RESULT_SHELL_CMDS_REDIRECT;
+		buf_idx += scnprintf(buf + buf_idx, size,
+			"cat /proc/nvt_selftest\n");
+		ret = 0;
+	}
+		break;
+
+	case GTI_CMD_GET_CONTEXT_DRIVER:
+		cmd->context_driver_cmd.contents.screen_state = 1;
+		cmd->context_driver_cmd.screen_state =
+				ts->bTouchIsAwake ? 1 : 0;
+#ifdef DYNAMIC_REFRESH_RATE
+		cmd->context_driver_cmd.contents.display_refresh_rate = 1;
+		cmd->context_driver_cmd.display_refresh_rate =
+				ts->display_refresh_rate;
+#endif
+		/* Fixed touch report rate and no update event */
+		cmd->context_driver_cmd.contents.touch_report_rate = 1;
+		cmd->context_driver_cmd.touch_report_rate = 120;
+
+		cmd->context_driver_cmd.contents.offload_timestamp = 1;
+		cmd->context_driver_cmd.offload_timestamp =
+				ts->pen_offload_coord_timestamp;
+		ret = 0;
+		break;
+
+	case GTI_CMD_GET_CONTEXT_STYLUS:
+		cmd->context_stylus_cmd.contents.coords = 1;
+		cmd->context_stylus_cmd.pen_offload_coord =
+				ts->pen_offload_coord;
+
+		cmd->context_stylus_cmd.contents.coords_timestamp = 1;
+		cmd->context_stylus_cmd.pen_offload_coord_timestamp =
+				ts->pen_offload_coord_timestamp;
+
+		cmd->context_stylus_cmd.contents.pen_active = 1;
+		cmd->context_stylus_cmd.pen_active = ts->pen_active;
+
+		/* No useful pen-pairing information available in this driver */
+		cmd->context_stylus_cmd.contents.pen_paired = 0;
+		ret = 0;
+		break;
+
+	case GTI_CMD_GET_FW_VERSION: {
+		int buf_idx = 0;
+		char *buf = cmd->fw_version_cmd.buffer;
+		size_t size = sizeof(cmd->fw_version_cmd.buffer);
+
+		buf_idx += scnprintf(buf + buf_idx, size, "\n");
+		buf_idx += scnprintf(buf + buf_idx, size,
+			"fw_ver=%d, x_num=%d, y_num=%d, button_num=%d\n",
+			ts->fw_ver, ts->x_num, ts->y_num, ts->max_button_num);
+		buf_idx += scnprintf(buf + buf_idx, size,
+			"id= 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x 0x%02x\n",
+			ts->trim_table->id[0], ts->trim_table->id[1],
+			ts->trim_table->id[2], ts->trim_table->id[3],
+			ts->trim_table->id[4], ts->trim_table->id[5]);
+		buf_idx += scnprintf(buf + buf_idx, size, "mp_fw_name= %s\n", get_mp_fw_name());
+		buf_idx += scnprintf(buf + buf_idx, size, "fw_name= %s\n", get_fw_name());
+		ret = 0;
+		NVT_LOG("GTI_CMD_GET_FW_VERSION.\n");
+	}
+		break;
+
+	case GTI_CMD_GET_GRIP_MODE:
+		cmd->grip_cmd.setting = (grip_enabled) ?
+				GTI_GRIP_ENABLE : GTI_GRIP_DISABLE;
+		ret = 0;
+		break;
+
+	case GTI_CMD_GET_IRQ_MODE:
+		cmd->irq_cmd.setting = (ts->irq_enabled) ?
+				GTI_IRQ_MODE_ENABLE : GTI_IRQ_MODE_DISABLE;
+		ret = 0;
+		break;
+
+	case GTI_CMD_GET_PALM_MODE:
+		cmd->palm_cmd.setting = (palm_enabled) ?
+				GTI_PALM_ENABLE : GTI_PALM_DISABLE;
+		ret = 0;
+		break;
+
+	case GTI_CMD_GET_SENSING_MODE:
+		cmd->sensing_cmd.setting = (sensing_enabled) ?
+				GTI_SENSING_MODE_ENABLE : GTI_SENSING_MODE_DISABLE;
+		ret = 0;
+		break;
+
 	case GTI_CMD_GET_SENSOR_DATA:
-		ret = nvt_get_channel_data(ts, cmd->sensor_data_cmd.type,
+		if (cmd->sensor_data_cmd.type & TOUCH_SENSOR_DATA_READ_METHOD_INT) {
+			ret = nvt_get_channel_data(ts, cmd->sensor_data_cmd.type,
 				&cmd->sensor_data_cmd.buffer, &cmd->sensor_data_cmd.size);
+		}
 		break;
-	case GTI_CMD_SET_GRIP: {
-		#define GRIP_ENABLE  0x41
-		#define GRIP_DISABLE 0x40
-		uint8_t spi_buf[3] = {EVENT_MAP_HOST_CMD, 0x70, GRIP_DISABLE};
-		uint8_t fw_cmd = GRIP_DISABLE;
 
-		if (cmd->grip_cmd.setting == GTI_GRIP_ENABLE)
-			fw_cmd = GRIP_ENABLE;
-		nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
-		spi_buf[2] = fw_cmd;
-		CTP_SPI_WRITE(ts->client, spi_buf, sizeof(spi_buf));
-		ret = 0;
-		NVT_LOG("grip %s.\n", (fw_cmd == GRIP_ENABLE) ? "enable" : "disable");
-	}
-		break;
-	case GTI_CMD_SET_PALM: {
-		#define PALM_ENABLE  0xB3
-		#define PALM_DISABLE 0xB4
-		uint8_t spi_buf[3] = {EVENT_MAP_HOST_CMD, PALM_DISABLE, 0};
-		uint8_t fw_cmd = PALM_DISABLE;
+	case GTI_CMD_GET_SENSOR_DATA_MANUAL:
+		if (display_state_on == false ||
+			!(cmd->manual_sensor_data_cmd.type & TOUCH_SCAN_TYPE_MUTUAL)) {
+			ret = -ENODATA;
+		} else {
+			int16_t *out = (int16_t *)ts->extra_spi_buf;
+			int out_sz = ts->x_num * ts->y_num * sizeof(int16_t);
+			int32_t *in = NULL;
+			int in_sz = 0;
 
-		if (cmd->palm_cmd.setting == GTI_PALM_ENABLE)
-			fw_cmd = PALM_ENABLE;
-		nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
-		spi_buf[1] = fw_cmd;
-		CTP_SPI_WRITE(ts->client, spi_buf, sizeof(spi_buf));
-		ret = 0;
-		NVT_LOG("palm %s.\n", (fw_cmd == PALM_ENABLE) ? "enable" : "disable");
-	}
+			nvt_get_xdata_info(&in, &in_sz);
+			if (in && out &&
+				out_sz <= in_sz &&
+				out_sz <= ts->extra_spi_buf_size) {
+				int i, j;
+				int idx = 0;
+
+				ret = nvt_test_mode_read(ts, &cmd->manual_sensor_data_cmd);
+				if (!ret) {
+					for (i = 0; i < ts->y_num; i++)
+						for (j = 0; j < ts->x_num; j++)
+							out[idx++] = (int16_t)in[i * ts->x_num + j];
+
+					cmd->manual_sensor_data_cmd.buffer = ts->extra_spi_buf;
+					cmd->manual_sensor_data_cmd.size = out_sz;
+				}
+			}
+		}
 		break;
+
 	case GTI_CMD_SET_CONTINUOUS_REPORT: {
 		#define CONTINUOUS_ENABLE  0x01
 		#define CONTINUOUS_DISABLE 0x00
@@ -207,19 +386,116 @@ int nvt_callback(void *private_data,
 				(fw_cmd == CONTINUOUS_ENABLE) ? "enable" : "disable");
 	}
 		break;
-	case GTI_CMD_NOTIFY_DISPLAY_STATE:
-		if (cmd->display_state_cmd.setting == GTI_DISPLAY_STATE_OFF)
-			ret = nvt_ts_set_bus_ref(ts, NVT_BUS_REF_SCREEN_ON, false);
-		else if (cmd->display_state_cmd.setting == GTI_DISPLAY_STATE_ON)
-			ret = nvt_ts_set_bus_ref(ts, NVT_BUS_REF_SCREEN_ON, true);
-		else
-			NVT_ERR("invalid setting %d!\n", cmd->display_state_cmd.setting);
+
+	case GTI_CMD_SET_GRIP_MODE: {
+		#define GRIP_ENABLE  0x41
+		#define GRIP_DISABLE 0x40
+		uint8_t spi_buf[3] = {EVENT_MAP_HOST_CMD, 0x70, GRIP_DISABLE};
+		uint8_t fw_cmd = GRIP_DISABLE;
+
+		if (cmd->grip_cmd.setting == GTI_GRIP_ENABLE) {
+			fw_cmd = GRIP_ENABLE;
+			grip_enabled = true;
+		} else {
+			grip_enabled = false;
+		}
+		nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
+		spi_buf[2] = fw_cmd;
+		CTP_SPI_WRITE(ts->client, spi_buf, sizeof(spi_buf));
+		ret = 0;
+		NVT_LOG("grip %s.\n", (fw_cmd == GRIP_ENABLE) ? "enable" : "disable");
+	}
 		break;
+
+	case GTI_CMD_SET_IRQ_MODE:
+		if (cmd->irq_cmd.setting == GTI_IRQ_MODE_DISABLE)
+			nvt_irq_enable(false);
+		else
+			nvt_irq_enable(true);
+		ret = 0;
+		break;
+
+	case GTI_CMD_SET_PALM_MODE: {
+		#define PALM_ENABLE  0xB3
+		#define PALM_DISABLE 0xB4
+		uint8_t spi_buf[3] = {EVENT_MAP_HOST_CMD, PALM_DISABLE, 0};
+		uint8_t fw_cmd = PALM_DISABLE;
+
+		if (cmd->palm_cmd.setting == GTI_PALM_ENABLE) {
+			fw_cmd = PALM_ENABLE;
+			palm_enabled = true;
+		} else {
+			palm_enabled = false;
+		}
+		nvt_set_page(ts->mmap->EVENT_BUF_ADDR);
+		spi_buf[1] = fw_cmd;
+		CTP_SPI_WRITE(ts->client, spi_buf, sizeof(spi_buf));
+		ret = 0;
+		NVT_LOG("palm %s.\n", (fw_cmd == PALM_ENABLE) ? "enable" : "disable");
+	}
+		break;
+
+	case GTI_CMD_SET_SENSING_MODE:
+		if (cmd->sensing_cmd.setting == GTI_SENSING_MODE_DISABLE) {
+			uint8_t spi_buf[3] = {0};
+
+			ret = 0;
+			if (sensing_enabled) {
+				spi_buf[0] = EVENT_MAP_HOST_CMD;
+				spi_buf[1] = 0x12;
+				CTP_SPI_WRITE(ts->client, spi_buf, 3);
+				msleep(20);
+				spi_buf[0] = EVENT_MAP_HOST_CMD;
+				spi_buf[1] = 0xFF;
+				CTP_SPI_READ(ts->client, spi_buf, 3);
+				ret = (spi_buf[1] == 0) ? 0 : -EIO;
+				sensing_enabled = false;
+			}
+		} else {
+			ret = nvt_update_firmware(get_fw_name(), 1);
+			sensing_enabled = true;
+		}
+		break;
+
+	case GTI_CMD_NOTIFY_DISPLAY_STATE:
+		if (cmd->display_state_cmd.setting == GTI_DISPLAY_STATE_OFF) {
+			/*
+			 * Need to have post-delay for touch FW to complete before return
+			 * to display driver after GTI scheduled the suspend workqueue.
+			 */
+			if (display_state_on)
+				msleep(NVT_SUSPEND_POST_MS_DELAY);
+			NVT_LOG("GTI_DISPLAY_STATE_OFF\n");
+			display_state_on = false;
+		} else if (cmd->display_state_cmd.setting == GTI_DISPLAY_STATE_ON) {
+			u32 locks = goog_pm_wake_get_locks(ts->gti);
+
+			/*
+			 * If driver skipped to suspend to keep bus active, needs to reenable
+			 * driver for touch functionality because display will power
+			 * off during suspend.
+			 */
+			if (ts->bTouchIsAwake &&
+				((locks & GTI_PM_WAKELOCK_TYPE_FORCE_ACTIVE) ||
+				 (locks & GTI_PM_WAKELOCK_TYPE_BUGREPORT))) {
+				NVT_LOG("reenable touch for locks %#x.", locks);
+				nvt_ts_suspend(&ts->client->dev);
+				nvt_ts_resume(&ts->client->dev);
+				sensing_enabled = true;
+			}
+			NVT_LOG("GTI_DISPLAY_STATE_ON");
+			display_state_on = true;
+		} else {
+			NVT_ERR("invalid setting %d!\n", cmd->display_state_cmd.setting);
+		}
+		break;
+
 	case GTI_CMD_NOTIFY_DISPLAY_VREFRESH:
 		ret = 0;
 		break;
+
 	default:
-		NVT_ERR("unsupport request cmd_type %#x!\n", cmd_type);
+		NVT_DBG("unsupported request cmd_type %#x!\n", cmd_type);
 		ret = -EOPNOTSUPP;
 		break;
 	}
@@ -230,87 +506,17 @@ int nvt_callback(void *private_data,
 #endif /* GOOG_TOUCH_INTERFACE */
 
 #if defined(CONFIG_SOC_GOOGLE)
-void nvt_ts_aggregate_bus_state(struct nvt_ts_data *ts)
-{
-	/* Complete or cancel any outstanding transitions */
-	cancel_delayed_work_sync(&ts->suspend_work);
-	cancel_delayed_work_sync(&ts->resume_work);
-
-	if ((ts->bus_refmask == 0 && ts->bTouchIsAwake == false) ||
-	    (ts->bus_refmask && ts->bTouchIsAwake))
-		return;
-
-	if (ts->bus_refmask == 0) {
-		queue_delayed_work(ts->event_wq, &ts->suspend_work,
-				msecs_to_jiffies(NVT_SUSPEND_WORK_MS_DELAY));
-		msleep(NVT_SUSPEND_POST_MS_DELAY);
-	} else {
-		queue_delayed_work(ts->event_wq, &ts->resume_work,
-				msecs_to_jiffies(NVT_RESUME_WORK_MS_DELAY));
-	}
-}
-
-int nvt_ts_set_bus_ref(struct nvt_ts_data *ts, u32 ref, bool enable)
-{
-	int result = 0;
-
-	mutex_lock(&ts->bus_mutex);
-
-	NVT_DBG("bus_refmask=0x%04X, ref=0x%04X, enable=%d\n",
-		ts->bus_refmask, ref, enable);
-
-	if ((enable && (ts->bus_refmask & ref)) ||
-	    (!enable && !(ts->bus_refmask & ref))) {
-		NVT_LOG("unexpected ref: bus_refmask=0x%04X, ref=0x%04X, enable=%d\n",
-		ts->bus_refmask, ref, enable);
-		mutex_unlock(&ts->bus_mutex);
-		return -EINVAL;
-	}
-
-	if (enable) {
-		/*
-		 * IRQs can only keep the bus active. IRQs received while the
-		 * bus is transferred to AOC should be ignored.
-		 */
-		if (ref == NVT_BUS_REF_IRQ && ts->bus_refmask == 0)
-			result = -EAGAIN;
-		else
-			ts->bus_refmask |= ref;
-	} else
-		ts->bus_refmask &= ~ref;
-	nvt_ts_aggregate_bus_state(ts);
-
-	mutex_unlock(&ts->bus_mutex);
-
-	/*
-	 * When triggering a wake, wait up to one second to resume. SCREEN_ON
-	 * and IRQ references do not need to wait.
-	 */
-	if (enable &&
-	    ref != NVT_BUS_REF_SCREEN_ON && ref != NVT_BUS_REF_IRQ) {
-		if (!ts->bTouchIsAwake &&
-			!completion_done(&ts->bus_resumed)) {
-			NVT_LOG("Wait for bus resume.\n");
-			wait_for_completion_timeout(&ts->bus_resumed,
-				msecs_to_jiffies(MSEC_PER_SEC));
-		}
-		if (!ts->bTouchIsAwake) {
-			NVT_ERR("Failed to wake the touch bus.\n");
-			result = -ETIMEDOUT;
-		}
-	}
-
-	return result;
-}
-
 ssize_t force_touch_active_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
-	int32_t ret;
+	int32_t ret = 0;
 
 	NVT_LOG("++\n");
 
-	ret = scnprintf(buf, PAGE_SIZE, "bus_refmask %#x\n", ts->bus_refmask);
+#ifdef GOOG_TOUCH_INTERFACE
+	ret = scnprintf(buf, PAGE_SIZE, "locks %#x\n",
+		goog_pm_wake_get_locks(ts->gti));
+#endif
 
 	NVT_LOG("--\n");
 	return ret;
@@ -321,9 +527,11 @@ ssize_t force_touch_active_store(struct device *dev,
 				const char *buf, size_t count)
 {
 	u8 mode;
+#ifdef GOOG_TOUCH_INTERFACE
 	int ret;
 	bool active;
-	u32 ref = 0;
+	u32 lock = 0;
+#endif
 
 	NVT_LOG("++\n");
 
@@ -332,34 +540,35 @@ ssize_t force_touch_active_store(struct device *dev,
 		return -EINVAL;
 	}
 
+#ifdef GOOG_TOUCH_INTERFACE
 	switch (mode) {
 	case 0x10:
-		ref = NVT_BUS_REF_FORCE_ACTIVE;
+		lock = GTI_PM_WAKELOCK_TYPE_FORCE_ACTIVE;
 		active = false;
 		break;
 	case 0x11:
-		ref = NVT_BUS_REF_FORCE_ACTIVE;
+		lock = GTI_PM_WAKELOCK_TYPE_FORCE_ACTIVE;
 		active = true;
 		break;
 	case 0x20:
-		ref = NVT_BUS_REF_BUGREPORT;
+		lock = GTI_PM_WAKELOCK_TYPE_BUGREPORT;
 		active = false;
 		ts->bugreport_ktime_start = 0;
 		break;
 	case 0x21:
-		ref = NVT_BUS_REF_BUGREPORT;
+		lock = GTI_PM_WAKELOCK_TYPE_BUGREPORT;
 		active = true;
 		ts->bugreport_ktime_start = ktime_get();
 		break;
 	}
 
-	if (ref == 0) {
+	if (lock == 0) {
 		NVT_ERR("invalid input %#x.\n", mode);
 		return -EINVAL;
 	}
 
-	NVT_LOG("%s ref %#x\n",
-		(active) ? "enable" : "disable", ref);
+	NVT_LOG("%s lock %#x\n",
+		(active) ? "enable" : "disable", lock);
 
 	if (active) {
 		if (!ts->bTouchIsAwake) {
@@ -377,10 +586,15 @@ ssize_t force_touch_active_store(struct device *dev,
 	if (!ts->bTouchIsAwake)
 		msleep(NVT_FORCE_ACTIVE_MS_DELAY);
 
-	ret = nvt_ts_set_bus_ref(ts, ref, active);
-
+	if (active)
+		ret = goog_pm_wake_lock(ts->gti, lock, false);
+	else
+		ret = goog_pm_wake_unlock(ts->gti, lock);
 	if (ret)
-		NVT_ERR("failed, ret %d bus_ref %#x!\n", ret, ts->bus_refmask);
+		NVT_ERR("failed to %s %#x(ret %d), current locks %#x!\n",
+			(active) ? "lock" : "unlock",
+			lock, ret, goog_pm_wake_get_locks(ts->gti));
+#endif
 
 	NVT_LOG("--\n");
 	return count;
@@ -423,26 +637,29 @@ ssize_t force_release_fw_store(struct device *dev,
 int nvt_ts_pm_suspend(struct device *dev)
 {
 	struct nvt_ts_data *ts = dev_get_drvdata(dev);
+	u32 locks = 0;
 
-	NVT_LOG("bus_refmask %#x\n", ts->bus_refmask);
-
-	/* Flush work in case a suspend is in progress */
-	flush_workqueue(ts->event_wq);
+#ifdef GOOG_TOUCH_INTERFACE
+	locks = goog_pm_wake_get_locks(ts->gti);
+	NVT_LOG("locks %#x\n", locks);
+#endif
 
 	if (ts->bTouchIsAwake) {
-		NVT_ERR("can't suspend because touch bus is in use, bus_refmask %#x!\n",
-			ts->bus_refmask);
-		if (ts->bus_refmask & NVT_BUS_REF_BUGREPORT) {
+		NVT_ERR("can't suspend because touch bus is in use, locks %#x!\n",
+			locks);
+#ifdef GOOG_TOUCH_INTERFACE
+		if (locks & GTI_PM_WAKELOCK_TYPE_BUGREPORT) {
 			s64 delta_ms = ktime_ms_delta(ktime_get(),
 							ts->bugreport_ktime_start);
 			if (delta_ms > 30 * MSEC_PER_SEC) {
-				nvt_ts_set_bus_ref(ts, NVT_BUS_REF_BUGREPORT, false);
+				goog_pm_wake_unlock(ts->gti, GTI_PM_WAKELOCK_TYPE_BUGREPORT);
 				pm_relax(&ts->client->dev);
 				ts->bugreport_ktime_start = 0;
 				NVT_ERR("force release NVT_BUS_REF_BUGREPORT(delta: %lld)!\n",
 					delta_ms);
 			}
 		}
+#endif
 		return -EBUSY;
 	}
 

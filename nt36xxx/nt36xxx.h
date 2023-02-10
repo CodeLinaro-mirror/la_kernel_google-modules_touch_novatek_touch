@@ -22,7 +22,6 @@
 #include <linux/delay.h>
 #include <linux/input.h>
 #include <linux/of.h>
-#include <linux/pm_qos.h>
 #include <linux/spi/spi.h>
 #include <linux/uaccess.h>
 #include <linux/version.h>
@@ -31,6 +30,7 @@
 #include <linux/earlysuspend.h>
 #endif
 
+#include "../../../gs-google/drivers/soc/google/vh/kernel/systrace.h"
 #include "nt36xxx_mem_map.h"
 
 #ifdef CONFIG_MTK_SPI
@@ -48,7 +48,7 @@
 
 #include "nt36xxx_goog.h"
 
-#define NVT_DEBUG 1
+#define NVT_MP_DEBUG 0
 
 #if defined(CONFIG_SOC_GOOGLE)
 #undef CONFIG_FB
@@ -91,8 +91,14 @@
 #if TOUCH_KEY_NUM > 0
 extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #endif
-#define TOUCH_FORCE_NUM 1000
+//#define TOUCH_FORCE_NUM 1000
+#ifdef TOUCH_FORCE_NUM
+#define MT_PRESSURE_MAX TOUCH_FORCE_NUM
+#else
+#define MT_PRESSURE_MAX 256
+#endif
 //---for Pen---
+//#define PEN_DISTANCE_SUPPORT
 #define PEN_PRESSURE_MAX (4095)
 #define PEN_DISTANCE_MAX (1)
 #define PEN_TILT_MIN (-60)
@@ -111,8 +117,6 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #define REPORT_PROTOCOL_A 1
 #define REPORT_PROTOCOL_B 0
 #define NVT_TOUCH_MP 1
-#define WAKEUP_GESTURE 1
-extern const uint16_t gesture_key_array[];
 #define BOOT_UPDATE_FIRMWARE 1
 #define BOOT_UPDATE_FIRMWARE_MS_DELAY 100
 #define BOOT_UPDATE_FIRMWARE_NAME "novatek_ts_fw.bin"
@@ -174,6 +178,29 @@ enum {
 /* FW History */
 #define NVT_HISTORY_BUF_LEN		(65 * 4)
 
+/* Gesture */
+#define WAKEUP_GESTURE_OFF  0
+#define WAKEUP_GESTURE_STTW 1
+#define WAKEUP_GESTURE_DTTW 2
+#define WAKEUP_GESTURE_DEFAULT WAKEUP_GESTURE_STTW
+
+enum gesture_id : u8 {
+	GESTURE_WORD_C = 12,
+	GESTURE_WORD_W = 13,
+	GESTURE_SINGLE_TAP = 14,
+	GESTURE_DOUBLE_TAP = 15,
+	GESTURE_WORD_Z = 16,
+	GESTURE_WORD_M = 17,
+	GESTURE_WORD_O = 18,
+	GESTURE_WORD_e = 19,
+	GESTURE_WORD_S = 20,
+	GESTURE_SLIDE_UP = 21,
+	GESTURE_SLIDE_DOWN = 22,
+	GESTURE_SLIDE_LEFT = 23,
+	GESTURE_SLIDE_RIGHT = 24,
+	GESTURE_ID_MAX,
+};
+
 struct nvt_ts_data {
 	struct spi_device *client;
 	struct input_dev *input_dev;
@@ -200,6 +227,8 @@ struct nvt_ts_data {
 	uint16_t abs_y_max;		/* abs report start from 0 to 'height-1' */
 	uint8_t max_touch_num;
 	uint8_t max_button_num;
+	uint8_t touch_freq_index;
+	uint8_t pen_freq_index;
 	uint32_t int_trigger_type;
 	int32_t irq_gpio;
 	uint32_t irq_flags;
@@ -216,13 +245,16 @@ struct nvt_ts_data {
 	uint8_t *xbuf;
 	char history_buf[NVT_HISTORY_BUF_LEN];
 	struct mutex xbuf_lock;
+	bool probe_done;
 	bool irq_enabled;
 	bool pen_support;
 	bool wgp_stylus;
 	uint8_t x_gang_num;
 	uint8_t y_gang_num;
-	struct input_dev *pen_input_dev;
+	int8_t pen_input_idx;
 	int8_t pen_phys[32];
+	int8_t pen_name[32];
+	struct input_dev *pen_input_dev;
 #ifdef CONFIG_MTK_SPI
 	struct mt_chip_conf spi_ctrl;
 #endif
@@ -230,11 +262,19 @@ struct nvt_ts_data {
 	struct mtk_chip_config spi_ctrl;
 #endif
 	uint8_t report_protocol;
-	uint8_t wkg_flag;
+	u8 wkg_option;
+	u8 wkg_default;
 	uint8_t bTouchIsAwake;
 	uint8_t pen_format_id;
 	uint32_t pen_bat_capa;
 	struct power_supply *pen_bat_psy;
+#if NVT_TOUCH_EXT_USI
+	char battery_serial_number_str[17]; /* 16 hex digits */
+	uint32_t pen_serial_high; /* transducer serial number high 32 bits */
+	uint32_t pen_serial_low;  /* transducer serial number low 32 bits */
+	uint16_t pen_vid;
+	uint16_t pen_pid;
+#endif
 #if NVT_TOUCH_EXT_API
 	uint16_t dttw_touch_area_max;
 	uint16_t dttw_touch_area_min;
@@ -275,14 +315,8 @@ struct nvt_ts_data {
 	struct delayed_work suspend_work;
 	struct delayed_work resume_work;
 	struct workqueue_struct *event_wq;
-	struct pm_qos_request pm_qos_req;
 
-	/*
-	 * Used for bus refernece.
-	 */
-	u32 bus_refmask;
 	struct mutex bus_mutex;
-
 	ktime_t bugreport_ktime_start;
 	u8 force_release_fw;
 
@@ -299,6 +333,15 @@ struct nvt_ts_data {
 	uint32_t extra_spi_buf_size;
 	uint8_t *extra_spi_buf;
 	uint32_t touch_heatmap_comp_len;
+
+	/*
+	 * Stylus context used by touch_offload
+	 */
+#ifdef GOOG_TOUCH_INTERFACE
+	struct TouchOffloadCoord pen_offload_coord;
+#endif
+	ktime_t pen_offload_coord_timestamp;
+	u8 pen_active;
 };
 
 #if NVT_TOUCH_PROC
@@ -361,25 +404,55 @@ int32_t nvt_write_addr(uint32_t addr, uint8_t data);
 extern void update_firmware_release(void);
 extern int32_t nvt_update_firmware(const char *firmware_name, uint8_t full);
 extern void nvt_change_mode(uint8_t mode);
+extern void nvt_get_xdata_info(int32_t **ptr, int *size);
+extern void nvt_read_mdata(uint32_t xdata_addr, uint32_t xdata_btn_addr);
 extern int8_t nvt_switch_FreqHopEnDis(uint8_t FreqHopEnDis);
 extern uint8_t nvt_get_fw_pipe(void);
 extern void nvt_read_fw_history(uint32_t addr);
 #if NVT_TOUCH_EXT_API
 extern int32_t nvt_extra_api_init(void);
 extern void nvt_extra_api_deinit(void);
-extern ssize_t nvt_set_dttw(uint8_t wkg_flag);
+extern void nvt_get_dttw_conf(void);
+extern void nvt_set_dttw(bool check_result);
 #endif
 #if NVT_TOUCH_EXT_USI
 extern int32_t nvt_extra_usi_init(void);
 extern void nvt_extra_usi_deinit(void);
+extern int32_t nvt_usi_clear_stylus_read_map(void);
+extern int32_t nvt_usi_store_battery(const uint8_t *buf_bat);
+extern int32_t nvt_usi_store_capability(const uint8_t *buf_cap);
+extern int32_t nvt_usi_store_fw_version(const uint8_t *buf_fw_ver);
+extern int32_t nvt_usi_store_gid(const uint8_t *buf_gid);
+
+extern int32_t nvt_usi_get_battery(uint8_t *bat);
+extern int32_t nvt_usi_get_vid_pid(uint16_t *vid, uint16_t *pid);
+extern int32_t nvt_usi_get_serial_number(uint32_t *serial_high, uint32_t *serial_low);
+/* Flags for the responses of the USI read commands */
+enum {
+	USI_GID_FLAG		= 1U << 0,	/* C.GetGID() */
+	USI_BATTERY_FLAG	= 1U << 1,	/* C.GetBattery() */
+	USI_CAPABILITY_FLAG	= 1U << 2,	/* C.GetCapacity() */
+	USI_FW_VERSION_FLAG	= 1U << 3,	/* C.GetFirmwareVersion() */
+};
+
+/* location of the data in the response buffer */
+enum {
+	USI_GID_OFFSET		= 1,
+	USI_BATTERY_OFFSET	= 13,
+	USI_FW_VERSION_OFFSET	= 15,
+	USI_CAPABILITY_OFFSET	= 17
+};
 #endif
 
 #if NVT_TOUCH_ESD_PROTECT
 extern void nvt_esd_check_enable(uint8_t enable);
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 
+void nvt_irq_enable(bool enable);
 inline const char *get_fw_name(void);
 inline const char *get_mp_fw_name(void);
+int nvt_ts_resume(struct device *dev);
+int nvt_ts_suspend(struct device *dev);
 
 void nvt_set_heatmap_host_cmd(struct nvt_ts_data *ts);
 #endif /* _LINUX_NVT_TOUCH_H */
