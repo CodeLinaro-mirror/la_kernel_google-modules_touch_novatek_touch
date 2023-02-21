@@ -58,8 +58,12 @@ extern void Boot_Update_Firmware(struct work_struct *work);
 static struct drm_panel *active_panel;
 static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned long event, void *data);
 #else
-static int register_panel_bridge(struct nvt_ts_data *ts);
-static void unregister_panel_bridge(struct drm_bridge *bridge);
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+static struct drm_panel *active_panel;
+static void *notifier_cookie;
+static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
+		struct panel_event_notification *event, void *client_data);
+#endif
 #endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data);
@@ -1307,8 +1311,7 @@ out:
 	return ret;
 }
 
-#if defined(CONFIG_DRM_PANEL)
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
+#if defined(CONFIG_DRM_PANEL) || IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 static int nvt_ts_check_dt(struct device_node *np)
 {
 	int i;
@@ -1332,7 +1335,6 @@ static int nvt_ts_check_dt(struct device_node *np)
 
 	return PTR_ERR(panel);
 }
-#endif
 #endif
 
 static int nvt_ts_input_open(struct input_dev *dev) {
@@ -1361,12 +1363,16 @@ return:
 static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {
 	int32_t ret = 0;
+#if defined(CONFIG_DRM_PANEL) || IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	struct device_node *dp = NULL;
+#endif
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	void *cookie = NULL;
+#endif
 #if ((TOUCH_KEY_NUM > 0) || WAKEUP_GESTURE)
 	int32_t retry = 0;
 #endif
-#if defined(CONFIG_DRM_PANEL)
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
-	struct device_node *dp = NULL;
+#if defined(CONFIG_DRM_PANEL) || IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 
 	dp = client->dev.of_node;
 
@@ -1379,7 +1385,6 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 		ret = -ENODEV;
 		return ret;
 	}
-#endif
 #endif
 
 	NVT_LOG("nvt_ts_probe start\n");
@@ -1599,11 +1604,20 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 		}
 	}
 #else
-	ret = register_panel_bridge(ts);
-	if(ret) {
-		NVT_ERR("register panel bridge failed. ret=%d\n", ret);
-		goto err_register_panel_bridge_failed;
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	if (active_panel) {
+		cookie = panel_event_notifier_register(PANEL_EVENT_NOTIFICATION_PRIMARY,
+				PANEL_EVENT_NOTIFIER_CLIENT_PRIMARY_TOUCH, active_panel,
+				&nvt_panel_notifier_callback, ts);
 	}
+
+	if (!cookie) {
+		NVT_ERR("Failed to register for panel events\n");
+		goto err_register_suspend_resume_failed;
+	}
+
+	notifier_cookie = cookie;
+#endif
 #endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 	ts->drm_notif.notifier_call = nvt_drm_notifier_callback;
@@ -1656,7 +1670,10 @@ err_int_request_failed:
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 err_register_drm_panel_notif_failed:
 #else
-err_register_panel_bridge_failed:
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	if (active_panel && notifier_cookie)
+		panel_event_notifier_unregister(notifier_cookie);
+#endif
 #endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 	if (msm_drm_unregister_client(&ts->drm_notif))
@@ -1670,6 +1687,7 @@ err_register_fb_notif_failed:
 	unregister_early_suspend(&ts->early_suspend);
 err_register_early_suspend_failed:
 #endif
+err_register_suspend_resume_failed:
 #if NVT_TOUCH_MP
 	nvt_mp_proc_deinit();
 err_mp_proc_init_failed:
@@ -1758,7 +1776,10 @@ static int32_t nvt_ts_remove(struct i2c_client *client)
 			NVT_ERR("Error occurred while unregistering drm_panel_notifier.\n");
 	}
 #else
-	unregister_panel_bridge(&ts->panel_bridge);
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	if (active_panel && notifier_cookie)
+		panel_event_notifier_unregister(notifier_cookie);
+#endif
 #endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 	if (msm_drm_unregister_client(&ts->drm_notif))
@@ -1842,7 +1863,10 @@ static void nvt_ts_shutdown(struct i2c_client *client)
 			NVT_ERR("Error occurred while unregistering drm_panel_notifier.\n");
 	}
 #else
-	unregister_panel_bridge(&ts->panel_bridge);
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	if (active_panel && notifier_cookie)
+		panel_event_notifier_unregister(notifier_cookie);
+#endif
 #endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 	if (msm_drm_unregister_client(&ts->drm_notif))
@@ -1893,7 +1917,6 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 static int32_t nvt_ts_display_suspend(struct device *dev)
 {
 	uint8_t buf[4] = {0};
@@ -2010,7 +2033,6 @@ static int32_t nvt_ts_display_resume(struct device *dev)
 
 	return 0;
 }
-#endif
 
 static int nvt_ts_suspend_noirq(struct device *dev) {
 	NVT_LOG("enabling IRQ\n");
@@ -2097,81 +2119,56 @@ static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned
 	return 0;
 }
 #else
-static void panel_bridge_enable(struct drm_bridge *bridge)
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
+		struct panel_event_notification *notification, void *client_data)
 {
-	struct nvt_ts_data *ts =
-		container_of(bridge, struct nvt_ts_data, panel_bridge);
+	struct nvt_ts_data *ts = client_data;
 
-	NVT_LOG("enter\n");
-
-	nvt_ts_resume(&ts->client->dev);
-	if(ts->idle_mode) {
-		ts->idle_mode = false;
-	}
-}
-
-static void panel_bridge_disable(struct drm_bridge *bridge)
-{
-	struct nvt_ts_data *ts =
-		container_of(bridge, struct nvt_ts_data, panel_bridge);
-
-	if (bridge->encoder && bridge->encoder->crtc) {
-		const struct drm_crtc_state *crtc_state = bridge->encoder->crtc->state;
-
-		if (drm_atomic_crtc_effectively_active(crtc_state))
-			return;
-	}
-
-	NVT_LOG("enter\n");
-	nvt_ts_suspend(&ts->client->dev);
-}
-
-static void panel_bridge_mode_set(struct drm_bridge *bridge,
-		const struct drm_display_mode *mode,
-		const struct drm_display_mode *adjusted_mode)
-{
-	NVT_LOG("enter\n");
-}
-
-static const struct drm_bridge_funcs panel_bridge_funcs = {
-	.enable = panel_bridge_enable,
-	.disable = panel_bridge_disable,
-	.mode_set = panel_bridge_mode_set,
-};
-
-static int register_panel_bridge(struct nvt_ts_data *ts)
-{
-	NVT_LOG("enter\n");
-#ifdef CONFIG_OF
-	ts->panel_bridge.of_node = ts->client->dev.of_node;
-#endif
-	ts->panel_bridge.funcs = &panel_bridge_funcs;
-	drm_bridge_add(&ts->panel_bridge);
-
-	return 0;
-}
-
-static void unregister_panel_bridge(struct drm_bridge *bridge)
-{
-	struct drm_bridge *node;
-
-	NVT_LOG("enter\n");
-	drm_bridge_remove(bridge);
-
-	if (!bridge->dev) /* not attached */
+	if (!notification) {
+		NVT_ERR("Invalid notification\n");
 		return;
+	}
 
-	drm_modeset_lock(&bridge->dev->mode_config.connection_mutex, NULL);
-	list_for_each_entry(node, &bridge->encoder->bridge_chain, chain_node)
-		if (node == bridge) {
-			if (bridge->funcs->detach)
-				bridge->funcs->detach(bridge);
-			list_del(&bridge->chain_node);
+	NVT_LOG("Notification type:%d, early_trigger:%d",
+			notification->notif_type,
+			notification->notif_data.early_trigger);
+
+	switch (notification->notif_type) {
+		case DRM_PANEL_EVENT_UNBLANK:
+			if (notification->notif_data.early_trigger)
+				NVT_LOG("resume notification pre commit\n");
+			else
+				if(ts->idle_mode) {
+					ts->idle_mode = false;
+				}
+				nvt_ts_display_resume(&ts->client->dev);
 			break;
-		}
-	drm_modeset_unlock(&bridge->dev->mode_config.connection_mutex);
-	bridge->dev = NULL;
+
+		case DRM_PANEL_EVENT_BLANK:
+			if (notification->notif_data.early_trigger)
+				nvt_ts_display_suspend(&ts->client->dev);
+			else
+				NVT_LOG("suspend notification post commit\n");
+			break;
+
+		case DRM_PANEL_EVENT_BLANK_LP:
+			NVT_LOG("received lp event\n");
+			ts->idle_mode = true;
+			break;
+
+		case DRM_PANEL_EVENT_FPS_CHANGE:
+			NVT_LOG("Received fps change old fps:%d new fps:%d\n",
+					notification->notif_data.old_fps,
+					notification->notif_data.new_fps);
+			break;
+		default:
+			NVT_LOG("notification serviced :%d\n",
+					notification->notif_type);
+			break;
+	}
 }
+#endif
 #endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long event, void *data)

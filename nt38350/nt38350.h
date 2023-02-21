@@ -25,11 +25,9 @@
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 #include <drm/drm_panel.h>
 #else
-#include <drm/drm_bridge.h>
-#include <drm/drm_device.h>
-#include <drm/drm_encoder.h>
-#include <drm/drm_modes.h>
-#include <drm/drm_panel.h>
+#if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+#include <linux/soc/qcom/panel_event_notifier.h>
+#endif
 #endif
 #elif defined(CONFIG_DRM_MSM)
 #include <linux/msm_drm_notify.h>
@@ -144,9 +142,6 @@ struct nvt_ts_data {
 #if defined(CONFIG_DRM_PANEL)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
 	struct notifier_block drm_panel_notif;
-#else
-	struct drm_bridge panel_bridge;
-	struct drm_connector *connector;
 #endif
 #elif defined(_MSM_DRM_NOTIFY_H_)
 	struct notifier_block drm_notif;
