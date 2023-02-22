@@ -2034,20 +2034,6 @@ static int32_t nvt_ts_display_resume(struct device *dev)
 	return 0;
 }
 
-static int nvt_ts_suspend_noirq(struct device *dev) {
-	NVT_LOG("enabling IRQ\n");
-	nvt_irq_enable(true);
-
-	return 0;
-}
-
-static int nvt_ts_resume_noirq(struct device *dev) {
-	NVT_LOG("disabling IRQ\n");
-	nvt_irq_enable(false);
-
-	return 0;
-}
-
 static int nvt_ts_suspend(struct device *dev) {
 	unsigned long flags;
 	struct nvt_ts_touch_stats local;
@@ -2272,8 +2258,6 @@ static struct of_device_id nvt_match_table[] = {
 static const struct dev_pm_ops nvt_ts_pm_ops = {
 	.suspend = nvt_ts_suspend,
 	.resume = nvt_ts_resume,
-	.suspend_noirq = nvt_ts_suspend_noirq,
-	.resume_noirq = nvt_ts_resume_noirq,
 	.freeze = nvt_ts_suspend,
 	.thaw = nvt_ts_resume,
 	.poweroff = nvt_ts_suspend,
