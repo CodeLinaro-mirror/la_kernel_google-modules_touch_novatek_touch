@@ -47,7 +47,7 @@
 #define HAVE_SET_FS
 #endif
 
-#define NVT_DEBUG 1
+#define NVT_DEBUG 0
 #define CONFIG_OF 1
 
 //---GPIO number---
