@@ -162,10 +162,14 @@ struct nvt_ts_data {
 	uint32_t irq_flags;
 	int32_t reset_gpio;
 	uint32_t reset_flags;
-	atomic_t log_skipped_touch;
 	struct nvt_ts_touch_stats stats;
 	spinlock_t stats_lock;
 	struct timer_list stats_timer;
+	int32_t nfc_gpio;
+	uint32_t nfc_active_jiffies;
+	uint32_t nfc_debounce_jiffies;
+	atomic64_t nfc_inactive_time;
+	atomic_t log_skipped_touch;
 	struct mutex lock;
 	const struct nvt_ts_mem_map *mmap;
 	uint16_t nvt_pid;
@@ -174,6 +178,7 @@ struct nvt_ts_data {
 	bool irq_enabled;
 	bool idle_mode;
 	char trimid[NVT_TRIMID_LEN+1];
+	const char *fw_name;
 };
 
 #if NVT_TOUCH_PROC

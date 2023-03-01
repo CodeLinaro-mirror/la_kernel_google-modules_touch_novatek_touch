@@ -1865,6 +1865,15 @@ static int32_t nvt_show_selftest(char *buf, int show_test_item)
 				ret += nvt_mp_sysfs_printf(buf+ret,ret_buf);
 				ret += nvt_mp_sysfs_printf(buf+ret,"\r\n");
 			}
+
+                        for(i=0; i < Y_Channel; i++)
+                        {
+                                nvt_print_data_log_in_one_line(RawData_Diff_Min+(i*Y_Channel), X_Channel);
+                                nvt_print_data_log_in_one_line_str(RawData_Diff_Min+(i*Y_Channel), X_Channel,ret_buf);
+                                ret += nvt_mp_sysfs_printf(buf+ret,ret_buf);
+                                ret += nvt_mp_sysfs_printf(buf+ret,"\r\n");
+                        }
+
 			NVT_LOG(">>> end nvt_fw_noise_test\n");
 
 		} else { // TestResult_Noise is -1

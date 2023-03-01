@@ -28,6 +28,10 @@
 #include <linux/jiffies.h>
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 
+/* Set tap_coordinates module parameter for coordinates on Tap-to-Wake gesture instead of keycode */
+static int tap_coordinates=0;
+module_param(tap_coordinates, int, 0660);
+
 #if NVT_TOUCH_ESD_PROTECT
 static struct delayed_work nvt_esd_check_work;
 static struct workqueue_struct *nvt_esd_check_wq;
@@ -762,6 +766,35 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 			keycode = gesture_key_array[2];
 			break;
 		case GESTURE_TAP_TO_WAKE:
+			if (tap_coordinates) {
+				uint32_t input_x = (uint32_t)(data[4] << 4) + (uint32_t) (data[6] >> 4);
+				uint32_t input_y = (uint32_t)(data[5] << 4) + (uint32_t) (data[6] & 0x0F);
+
+				if ((input_x > ts->abs_x_max) || (input_y > ts->abs_y_max)) {
+					NVT_LOG("Gesture : Tap to Wake, invalid coordinates\n");
+					keycode = gesture_key_array[3];
+					break;
+				}
+
+				NVT_LOG("Gesture : Tap to Wake, coordinates instead of keycode\n");
+
+				/* Send finger down */
+				input_mt_slot(ts->input_dev, 0);
+				input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, true);
+				input_report_abs(ts->input_dev, ABS_MT_POSITION_X, input_x);
+				input_report_abs(ts->input_dev, ABS_MT_POSITION_Y, input_y);
+				input_report_key(ts->input_dev, BTN_TOUCH, 1);
+				input_sync(ts->input_dev);
+
+				/* Send finger up */
+				input_mt_slot(ts->input_dev, 0);
+				input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
+				input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, false);
+				input_report_key(ts->input_dev, BTN_TOUCH, 0);
+				input_sync(ts->input_dev);
+				break;
+			}
+
 			NVT_LOG("Gesture : Tap to Wake.\n");
 			keycode = gesture_key_array[3];
 			break;
@@ -824,6 +857,8 @@ return:
 #ifdef CONFIG_OF
 static void nvt_parse_dt(struct device *dev)
 {
+	uint32_t nfc_active_ms;
+	uint32_t nfc_debounce_ms;
 	struct device_node *np = dev->of_node;
 
 #if NVT_TOUCH_SUPPORT_HW_RST
@@ -833,6 +868,15 @@ static void nvt_parse_dt(struct device *dev)
 	ts->irq_gpio = of_get_named_gpio_flags(np, "novatek,irq-gpio", 0, &ts->irq_flags);
 	NVT_LOG("novatek,irq-gpio=%d\n", ts->irq_gpio);
 
+	ts->nfc_gpio = of_get_named_gpio(np, "novatek,nfc-active-gpio", 0);
+	NVT_LOG("novatek,nfc-active-gpio=%d\n", ts->nfc_gpio);
+	of_property_read_u32(np, "novatek,nfc-active-ms", &nfc_active_ms);
+	NVT_LOG("novatek,nfc-active-ms=%u\n", nfc_active_ms);
+	of_property_read_u32(np, "novatek,nfc-debounce-ms", &nfc_debounce_ms);
+	NVT_LOG("novatek,nfc-debounce-ms=%u\n", nfc_debounce_ms);
+
+	ts->nfc_active_jiffies = msecs_to_jiffies(nfc_active_ms);
+	ts->nfc_debounce_jiffies = msecs_to_jiffies(nfc_debounce_ms);
 }
 #else
 static void nvt_parse_dt(struct device *dev)
@@ -992,6 +1036,8 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #endif /* MT_PROTOCOL_B */
 	int32_t i = 0;
 	int32_t finger_cnt = 0;
+	bool log_skipped_touch;
+	uint64_t nfc_inactive_time;
 	unsigned long flags;
 	unsigned long current_time;
 
@@ -1021,6 +1067,18 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 		NVT_ERR("CTP_I2C_READ failed.(%d)\n", ret);
 		goto XFER_ERROR;
 	}
+
+	/* Ignore any ghost touches introduced by NFC */
+	log_skipped_touch = atomic_xchg(&ts->log_skipped_touch, false);
+	nfc_inactive_time = atomic64_read(&ts->nfc_inactive_time);
+	if (nfc_inactive_time && time_before64(jiffies_64, nfc_inactive_time)) {
+		if (log_skipped_touch) {
+			NVT_LOG("Touch event discarded (NFC active)\n");
+		}
+		mutex_unlock(&ts->lock);
+		return IRQ_HANDLED;
+	}
+
 /*
 	//--- dump I2C buf ---
 	for (i = 0; i < 2; i++) {
@@ -1155,6 +1213,31 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 XFER_ERROR:
 
 	mutex_unlock(&ts->lock);
+
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t nvt_ts_nfc_irq_handler(int irq, void *data) {
+	uint32_t nfc_active_ms;
+	uint32_t nfc_debounce_ms;
+	uint64_t nfc_inactive_time;
+
+	if (gpio_get_value(ts->nfc_gpio)) {
+		nfc_active_ms = jiffies_to_msecs(ts->nfc_active_jiffies);
+		dev_info(&ts->client->dev,
+			"NFC active, touch suppressed for up to %u ms\n", nfc_active_ms);
+		atomic64_set(&ts->nfc_inactive_time, jiffies_64 + ts->nfc_active_jiffies);
+		atomic_set(&ts->log_skipped_touch, true);
+	} else {
+		nfc_inactive_time = atomic64_read(&ts->nfc_inactive_time);
+		if (time_before64(jiffies_64, nfc_inactive_time)) {
+			/* If touch reporting has not already resumed, do so now */
+			nfc_debounce_ms = jiffies_to_msecs(ts->nfc_debounce_jiffies);
+			dev_info(&ts->client->dev,
+				"NFC inactive, touch reporting will resume in %u ms\n", nfc_debounce_ms);
+			atomic64_set(&ts->nfc_inactive_time, jiffies_64 + ts->nfc_debounce_jiffies);
+		}
+	}
 
 	return IRQ_HANDLED;
 }
@@ -1326,11 +1409,16 @@ static int nvt_ts_check_dt(struct device_node *np)
 	for (i = 0; i < count; i++) {
 		node = of_parse_phandle(np, "panel", i);
 		panel = of_drm_find_panel(node);
-		of_node_put(node);
 		if (!IS_ERR(panel)) {
+			ts->fw_name = of_get_property(node, "touch,firmware", NULL);
+			if (ts->fw_name) {
+				NVT_LOG("touch,firmware=%s\n", ts->fw_name);
+			}
+			of_node_put(node);
 			active_panel = panel;
 			return 0;
 		}
+		of_node_put(node);
 	}
 
 	return PTR_ERR(panel);
@@ -1372,20 +1460,7 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 #if ((TOUCH_KEY_NUM > 0) || WAKEUP_GESTURE)
 	int32_t retry = 0;
 #endif
-#if defined(CONFIG_DRM_PANEL) || IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
-
-	dp = client->dev.of_node;
-
-	ret = nvt_ts_check_dt(dp);
-	if (ret == -EPROBE_DEFER) {
-		return ret;
-	}
-
-	if (ret) {
-		ret = -ENODEV;
-		return ret;
-	}
-#endif
+	int nfc_irq;
 
 	NVT_LOG("nvt_ts_probe start\n");
 
@@ -1394,6 +1469,20 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 		NVT_ERR("failed to allocated memory for nvt ts data\n");
 		return -ENOMEM;
 	}
+
+#if defined(CONFIG_DRM_PANEL) || IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+	dp = client->dev.of_node;
+
+	ret = nvt_ts_check_dt(dp);
+	if (ret == -EPROBE_DEFER) {
+		goto err_malloc_xbuf;
+	}
+
+	if (ret) {
+		ret = -ENODEV;
+		goto err_malloc_xbuf;
+	}
+#endif
 
 	ts->xbuf = (uint8_t *)kzalloc(NVT_XBUF_LEN, GFP_KERNEL);
 	if (ts->xbuf == NULL) {
@@ -1520,6 +1609,15 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	if (ret) {
 		NVT_ERR("register input device (%s) failed. ret=%d\n", ts->input_dev->name, ret);
 		goto err_input_register_device_failed;
+	}
+
+	if (gpio_is_valid(ts->nfc_gpio) && ts->nfc_active_jiffies > 0) {
+		nfc_irq = gpio_to_irq(ts->nfc_gpio);
+		ret = request_irq(nfc_irq, nvt_ts_nfc_irq_handler,
+				  IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING, NVT_I2C_NAME, ts);
+		if (ret != 0) {
+			NVT_ERR("request irq (NFC idle) failed. ret = %d\n", ret);
+		}
 	}
 
 #if WAKEUP_GESTURE
