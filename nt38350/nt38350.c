@@ -2266,13 +2266,13 @@ static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
 
 	switch (notification->notif_type) {
 		case DRM_PANEL_EVENT_UNBLANK:
-			if (notification->notif_data.early_trigger)
+			if (notification->notif_data.early_trigger) {
 				NVT_LOG("resume notification pre commit\n");
-			else
-				if(ts->idle_mode) {
+			} else {
+				if (ts->idle_mode)
 					ts->idle_mode = false;
-				}
 				nvt_ts_display_resume(&ts->client->dev);
+			}
 			break;
 
 		case DRM_PANEL_EVENT_BLANK:
