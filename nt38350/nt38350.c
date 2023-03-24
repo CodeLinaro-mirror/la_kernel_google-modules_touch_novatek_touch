@@ -78,6 +78,8 @@ static void nvt_ts_early_suspend(struct early_suspend *h);
 static void nvt_ts_late_resume(struct early_suspend *h);
 #endif
 
+static int32_t nvt_ts_display_resume_locked(struct device *dev);
+
 #if TOUCH_KEY_NUM > 0
 const uint16_t touch_key_array[TOUCH_KEY_NUM] = {
 	KEY_BACK,
@@ -715,6 +717,8 @@ static void nvt_flash_proc_deinit(void)
 #endif
 
 #if WAKEUP_GESTURE
+#define TOUCH_ID1                1
+#define TOUCH_ID10              10
 #define GESTURE_WORD_C          12
 #define GESTURE_WORD_W          13
 #define GESTURE_WORD_V          14
@@ -728,6 +732,21 @@ static void nvt_flash_proc_deinit(void)
 #define GESTURE_SLIDE_DOWN      22
 #define GESTURE_SLIDE_LEFT      23
 #define GESTURE_SLIDE_RIGHT     24
+
+/*******************************************************
+Description:
+	Generate key down & key up report.
+
+return:
+	n.a.
+*******************************************************/
+static void nvt_send_key(struct input_dev *dev, uint32_t keycode)
+{
+	input_report_key(dev, keycode, 1);
+	input_sync(dev);
+	input_report_key(dev, keycode, 0);
+	input_sync(dev);
+}
 
 /*******************************************************
 Description:
@@ -839,10 +858,7 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 	}
 
 	if (keycode > 0) {
-		input_report_key(ts->input_dev, keycode, 1);
-		input_sync(ts->input_dev);
-		input_report_key(ts->input_dev, keycode, 0);
-		input_sync(ts->input_dev);
+		nvt_send_key(ts->input_dev, keycode);
 	}
 }
 #endif
@@ -1030,6 +1046,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	uint32_t input_y = 0;
 	uint32_t input_w = 0;
 	uint32_t input_p = 0;
+	uint32_t keycode = 0;
 	uint8_t input_id = 0;
 #if MT_PROTOCOL_B
 	uint8_t press_id[TOUCH_MAX_FINGER_NUM] = {0};
@@ -1100,10 +1117,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	if ((input_id == DATA_PROTOCOL) && (point_data[2] == FUNCPAGE_PALM)) {
 		if (point_data[3] == 1) {
 			NVT_LOG("Palm On\n");
-			input_report_key(ts->input_dev, KEY_SLEEP, 1);
-			input_sync(ts->input_dev);
-			input_report_key(ts->input_dev, KEY_SLEEP, 0);
-			input_sync(ts->input_dev);
+			nvt_send_key(ts->input_dev, KEY_SLEEP);
 		}
 		mutex_unlock(&ts->lock);
 		return IRQ_HANDLED;
@@ -1113,9 +1127,21 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #if WAKEUP_GESTURE
 	if ((bTouchIsAwake == 0) || (ts->idle_mode)) {
 		input_id = (uint8_t)(point_data[1] >> 3);
-		nvt_ts_wakeup_gesture_report(input_id, point_data);
-		mutex_unlock(&ts->lock);
-		return IRQ_HANDLED;
+		if (input_id >= TOUCH_ID1 && input_id <= TOUCH_ID10) {
+			/* Touch must have automatically transitioned to
+			 * active mode due to external display mode change.
+			 */
+			NVT_LOG("Resuming due to active touch\n");
+			nvt_ts_display_resume_locked(&ts->client->dev);
+			ts->idle_mode = false;
+			keycode = gesture_key_array[3];
+			nvt_send_key(ts->input_dev, keycode);
+		}
+		else {
+			nvt_ts_wakeup_gesture_report(input_id, point_data);
+			mutex_unlock(&ts->lock);
+			return IRQ_HANDLED;
+		}
 	}
 #endif
 
@@ -2084,19 +2110,18 @@ static int32_t nvt_ts_display_suspend(struct device *dev)
 
 /*******************************************************
 Description:
-	Novatek touchscreen driver resume function.
+	Novatek touchscreen driver resume function (locked).
+	ts lock must be held before calling this.
 
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_display_resume(struct device *dev)
+static int32_t nvt_ts_display_resume_locked(struct device *dev)
 {
 	if (bTouchIsAwake) {
 		NVT_LOG("Touch is already resume\n");
 		return 0;
 	}
-
-	mutex_lock(&ts->lock);
 
 	NVT_LOG("start\n");
 
@@ -2125,11 +2150,28 @@ static int32_t nvt_ts_display_resume(struct device *dev)
 
 	bTouchIsAwake = 1;
 
-	mutex_unlock(&ts->lock);
-
 	NVT_LOG("end\n");
 
 	return 0;
+}
+
+/*******************************************************
+Description:
+	Novatek touchscreen driver resume function (locked).
+	ts lock must be held before calling this.
+
+return:
+	Executive outcomes. 0---succeed.
+*******************************************************/
+static int32_t nvt_ts_display_resume(struct device *dev)
+{
+	int32_t ret;
+
+	mutex_lock(&ts->lock);
+	ret = nvt_ts_display_resume_locked(dev);
+	mutex_unlock(&ts->lock);
+
+	return ret;
 }
 
 static int nvt_ts_suspend(struct device *dev) {
