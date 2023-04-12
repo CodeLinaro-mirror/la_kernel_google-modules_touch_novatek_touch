@@ -802,6 +802,10 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 				input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, true);
 				input_report_abs(ts->input_dev, ABS_MT_POSITION_X, input_x);
 				input_report_abs(ts->input_dev, ABS_MT_POSITION_Y, input_y);
+				/* Placeholder pressure value, without this the
+				 * touch is interpreted as a hover.
+				 */
+				input_report_abs(ts->input_dev, ABS_MT_PRESSURE, 0x300);
 				input_report_key(ts->input_dev, BTN_TOUCH, 1);
 				input_sync(ts->input_dev);
 
