@@ -179,6 +179,7 @@ struct nvt_ts_data {
 	bool idle_mode;
 	char trimid[NVT_TRIMID_LEN+1];
 	const char *fw_name;
+	bool standby;
 };
 
 #if NVT_TOUCH_PROC

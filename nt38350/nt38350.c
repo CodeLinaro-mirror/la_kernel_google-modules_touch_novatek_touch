@@ -1511,6 +1511,12 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	}
 #endif
 
+#if defined(WAKEUP_GESTURE)
+	ts->standby = true;
+#else
+	ts->standby = false;
+#endif
+
 	ts->xbuf = (uint8_t *)kzalloc(NVT_XBUF_LEN, GFP_KERNEL);
 	if (ts->xbuf == NULL) {
 		NVT_ERR("kzalloc for xbuf failed!\n");
@@ -2070,20 +2076,21 @@ static int32_t nvt_ts_display_suspend(struct device *dev)
 
 	bTouchIsAwake = 0;
 
-#if WAKEUP_GESTURE
-	//---write command to enter "wakeup gesture mode"---
-	buf[0] = EVENT_MAP_HOST_CMD;
-	buf[1] = WAKEUP_GESTURE_MODE;
-	CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
+	if (ts->standby) {
+		//---write command to enter "wakeup gesture mode"---
+		buf[0] = EVENT_MAP_HOST_CMD;
+		buf[1] = WAKEUP_GESTURE_MODE;
+		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
 
-	NVT_LOG("Enabled touch wakeup gesture\n");
+		NVT_LOG("Enabled touch wakeup gesture\n");
+	} else {
+		//---write command to enter "deep sleep mode"---
+		buf[0] = EVENT_MAP_HOST_CMD;
+		buf[1] = DEEP_SLEEP_MODE;
+		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
 
-#else // WAKEUP_GESTURE
-	//---write command to enter "deep sleep mode"---
-	buf[0] = EVENT_MAP_HOST_CMD;
-	buf[1] = DEEP_SLEEP_MODE;
-	CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
-#endif // WAKEUP_GESTURE
+		NVT_LOG("Enter touch deep sleep mode\n");
+	}
 
 	mutex_unlock(&ts->lock);
 

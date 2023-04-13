@@ -1369,8 +1369,8 @@ static ssize_t nvt_fw_version_show(struct device *dev,
 
 	NVT_LOG("--\n");
 
-	return sprintf(buf, "fw_ver=%d, x_num=%d, y_num=%d, button_num=%d\n",
-			ts->fw_ver, ts->x_num, ts->y_num, ts->max_button_num);
+	return scnprintf(buf, PAGE_SIZE, "fw_ver=%d, x_num=%d, y_num=%d, button_num=%d\n",
+			 ts->fw_ver, ts->x_num, ts->y_num, ts->max_button_num);
 }
 
 static ssize_t nvt_baseline_show(struct device *dev,
@@ -1415,9 +1415,9 @@ static ssize_t nvt_baseline_show(struct device *dev,
 	for (y = 0; y < ts->y_num; y++) {
 		for (x = 0; x < ts->x_num; x++) {
 			iArrayIndex = y * ts->x_num + x;
-			ret += sprintf(buf + iArrayIndex * 7 + y * 2, "%5d, ", xdata[iArrayIndex]);
+			ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%5d, ", xdata[iArrayIndex]);
 		}
-		ret += sprintf(buf + (iArrayIndex + 1) * 7 + y * 2,"\r\n");
+		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\r\n");
 	}
 
 	mutex_unlock(&ts->lock);
@@ -1472,9 +1472,9 @@ static ssize_t nvt_raw_show(struct device *dev,
 	for (y = 0; y < ts->y_num; y++) {
 		for (x = 0; x < ts->x_num; x++) {
 			iArrayIndex = y * ts->x_num + x;
-			ret += sprintf(buf + iArrayIndex * 7 + y * 2, "%5d, ", xdata[iArrayIndex]);
+			ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%5d, ", xdata[iArrayIndex]);
 		}
-		ret += sprintf(buf + (iArrayIndex + 1) * 7 + y * 2,"\r\n");
+		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\r\n");
 	}
 
 	mutex_unlock(&ts->lock);
@@ -1529,9 +1529,9 @@ static ssize_t nvt_diff_show(struct device *dev,
 	for (y = 0; y < ts->y_num; y++) {
 		for (x = 0; x < ts->x_num; x++) {
 			iArrayIndex = y * ts->x_num + x;
-			ret += sprintf(buf + iArrayIndex * 7 + y * 2, "%5d, ", xdata[iArrayIndex]);
+			ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%5d, ", xdata[iArrayIndex]);
 		}
-		ret += sprintf(buf + (iArrayIndex + 1) * 7 + y * 2,"\r\n");
+		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\r\n");
 	}
 
 	mutex_unlock(&ts->lock);
@@ -1563,13 +1563,8 @@ static ssize_t nvt_chip_id_show(struct device *dev,
 	mutex_unlock(&ts->lock);
 
 	NVT_LOG("--\n");
-	return sprintf(buf, "chip_id=[0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X]\n", chip_id[1], chip_id[2], chip_id[3], chip_id[4], chip_id[5], chip_id[6]);
-
-
-
-
-
-	return 0;
+	return scnprintf(buf, PAGE_SIZE, "chip_id=[0x%02X 0x%02X 0x%02X 0x%02X 0x%02X 0x%02X]\n",
+			 chip_id[1], chip_id[2], chip_id[3], chip_id[4], chip_id[5], chip_id[6]);
 }
 
 static ssize_t nvt_chip_power_down_show(struct device *dev, struct device_attribute *attr,
@@ -1686,6 +1681,38 @@ static ssize_t nvt_touch_suppress_ms_show(struct device *dev, struct device_attr
 	return scnprintf(buf, PAGE_SIZE, "%lu", atomic64_read(&ts->touch_inactive_time));
 }
 
+static ssize_t nvt_standby_store(struct device *dev, struct device_attribute *attr, const char *buf,
+				 size_t count)
+{
+	int rc;
+	bool cmd;
+
+	if (mutex_lock_interruptible(&ts->lock))
+		return -ERESTARTSYS;
+
+	rc = kstrtobool(buf, &cmd);
+	if (rc) {
+		NVT_LOG("kstrtobool failed, rc = %d\n", rc);
+		mutex_unlock(&ts->lock);
+		return -EINVAL;
+	}
+	ts->standby = cmd;
+	NVT_LOG("Set standby mode to \"%s\"\n", cmd ? "Enabled" : "Disabled");
+	mutex_unlock(&ts->lock);
+	return count;
+}
+
+static ssize_t nvt_standby_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	if (mutex_lock_interruptible(&ts->lock))
+		return -ERESTARTSYS;
+
+	NVT_LOG("standby mode %s\n", ts->standby ? "enabled" : "disabled");
+	mutex_unlock(&ts->lock);
+
+	return scnprintf(buf, PAGE_SIZE, "standby mode=%d\n", ts->standby);
+}
+
 static DEVICE_ATTR_RO(nvt_fw_version);
 static DEVICE_ATTR_RO(nvt_baseline);
 static DEVICE_ATTR_RO(nvt_raw);
@@ -1696,6 +1723,7 @@ static DEVICE_ATTR_RO(nvt_chip_power_up);
 static DEVICE_ATTR_RO(nvt_chip_sleep);
 static DEVICE_ATTR_RO(nvt_chip_wakeup);
 static DEVICE_ATTR_RW(nvt_touch_suppress_ms);
+static DEVICE_ATTR_RW(nvt_standby);
 
 static struct attribute *nvt_ts_attributes[] = {
 	&dev_attr_nvt_fw_version.attr,
@@ -1708,6 +1736,7 @@ static struct attribute *nvt_ts_attributes[] = {
 	&dev_attr_nvt_chip_sleep.attr,
 	&dev_attr_nvt_chip_wakeup.attr,
 	&dev_attr_nvt_touch_suppress_ms.attr,
+	&dev_attr_nvt_standby.attr,
 	NULL,
 };
 
