@@ -1424,7 +1424,7 @@ out:
 	return ret;
 }
 
-#if defined(CONFIG_DRM_PANEL) || IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+#if defined(CONFIG_DRM_PANEL) && IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 static int nvt_ts_check_dt(struct device_node *np)
 {
 	int i;
@@ -1481,7 +1481,7 @@ return:
 static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {
 	int32_t ret = 0;
-#if defined(CONFIG_DRM_PANEL) || IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+#if defined(CONFIG_DRM_PANEL) && IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 	struct device_node *dp = NULL;
 #endif
 #if IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
@@ -1500,7 +1500,7 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 		return -ENOMEM;
 	}
 
-#if defined(CONFIG_DRM_PANEL) || IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
+#if defined(CONFIG_DRM_PANEL) && IS_ENABLED(CONFIG_QCOM_PANEL_EVENT_NOTIFIER)
 	dp = client->dev.of_node;
 
 	ret = nvt_ts_check_dt(dp);
@@ -1739,7 +1739,7 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 				&nvt_panel_notifier_callback, ts);
 	}
 
-	if (!cookie) {
+	if (IS_ERR_OR_NULL(cookie)) {
 		NVT_ERR("Failed to register for panel events\n");
 		goto err_register_suspend_resume_failed;
 	}
@@ -2260,19 +2260,23 @@ static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
 		return;
 	}
 
+	if (!client_data) {
+		NVT_ERR("Invalid client data\n");
+		return;
+	}
 	NVT_LOG("Notification type:%d, early_trigger:%d",
 			notification->notif_type,
 			notification->notif_data.early_trigger);
 
 	switch (notification->notif_type) {
 		case DRM_PANEL_EVENT_UNBLANK:
-			if (notification->notif_data.early_trigger)
+			if (notification->notif_data.early_trigger) {
 				NVT_LOG("resume notification pre commit\n");
-			else
-				if(ts->idle_mode) {
+			} else {
+				if (ts->idle_mode)
 					ts->idle_mode = false;
-				}
 				nvt_ts_display_resume(&ts->client->dev);
+			}
 			break;
 
 		case DRM_PANEL_EVENT_BLANK:
