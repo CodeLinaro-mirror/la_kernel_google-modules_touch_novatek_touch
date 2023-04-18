@@ -58,8 +58,6 @@ static struct proc_dir_entry *NVT_proc_trimid_entry;
 static struct proc_dir_entry *NVT_proc_history_event_entry;
 #endif
 
-extern void nvt_change_mode(uint8_t mode);
-
 /*******************************************************
 Description:
 	Novatek touchscreen get firmware pipe function.
@@ -1574,8 +1572,8 @@ static ssize_t nvt_chip_id_show(struct device *dev,
 	return 0;
 }
 
-static ssize_t nvt_chip_power_down(struct device *dev,
-		struct device_attribute *attr, char *buf)
+static ssize_t nvt_chip_power_down_show(struct device *dev, struct device_attribute *attr,
+					char *buf)
 {
 	if (mutex_lock_interruptible(&ts->lock)) {
 		return -ERESTARTSYS;
@@ -1599,8 +1597,7 @@ static ssize_t nvt_chip_power_down(struct device *dev,
 	return 0;
 }
 
-static ssize_t nvt_chip_power_up(struct device *dev,
-		struct device_attribute *attr, char *buf)
+static ssize_t nvt_chip_power_up_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	if (mutex_lock_interruptible(&ts->lock)) {
 		return -ERESTARTSYS;
@@ -1621,8 +1618,7 @@ static ssize_t nvt_chip_power_up(struct device *dev,
 	return 0;
 }
 
-static ssize_t nvt_chip_sleep(struct device *dev,
-		struct device_attribute *attr, char *buf)
+static ssize_t nvt_chip_sleep_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	if (mutex_lock_interruptible(&ts->lock)) {
 		return -ERESTARTSYS;
@@ -1646,8 +1642,7 @@ static ssize_t nvt_chip_sleep(struct device *dev,
 	return 0;
 }
 
-static ssize_t nvt_chip_wakeup(struct device *dev,
-		struct device_attribute *attr, char *buf)
+static ssize_t nvt_chip_wakeup_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	if (mutex_lock_interruptible(&ts->lock)) {
 		return -ERESTARTSYS;
@@ -1668,15 +1663,39 @@ static ssize_t nvt_chip_wakeup(struct device *dev,
 	return 0;
 }
 
-static DEVICE_ATTR(nvt_fw_version, S_IRUGO, nvt_fw_version_show, NULL);
-static DEVICE_ATTR(nvt_baseline, S_IRUGO, nvt_baseline_show, NULL);
-static DEVICE_ATTR(nvt_raw, S_IRUGO, nvt_raw_show, NULL);
-static DEVICE_ATTR(nvt_diff, S_IRUGO, nvt_diff_show, NULL);
-static DEVICE_ATTR(nvt_chip_id, S_IRUGO, nvt_chip_id_show, NULL);
-static DEVICE_ATTR(nvt_chip_power_down, S_IRUGO, nvt_chip_power_down, NULL);
-static DEVICE_ATTR(nvt_chip_power_up, S_IRUGO, nvt_chip_power_up, NULL);
-static DEVICE_ATTR(nvt_chip_sleep, S_IRUGO, nvt_chip_sleep, NULL);
-static DEVICE_ATTR(nvt_chip_wakeup, S_IRUGO, nvt_chip_wakeup, NULL);
+static ssize_t nvt_touch_suppress_ms_store(struct device *dev, struct device_attribute *attr,
+					   const char *buf, size_t count)
+{
+	int ret;
+	unsigned int latency_ms;
+
+	ret = kstrtouint(buf, 0, &latency_ms);
+	if (ret < 0) {
+		NVT_LOG("Unknown value: %s is given", buf);
+		return ret;
+	}
+
+	nvt_ts_touch_suprress(msecs_to_jiffies(latency_ms));
+
+	return count;
+}
+
+static ssize_t nvt_touch_suppress_ms_show(struct device *dev, struct device_attribute *attr,
+					  char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%lu", atomic64_read(&ts->touch_inactive_time));
+}
+
+static DEVICE_ATTR_RO(nvt_fw_version);
+static DEVICE_ATTR_RO(nvt_baseline);
+static DEVICE_ATTR_RO(nvt_raw);
+static DEVICE_ATTR_RO(nvt_diff);
+static DEVICE_ATTR_RO(nvt_chip_id);
+static DEVICE_ATTR_RO(nvt_chip_power_down);
+static DEVICE_ATTR_RO(nvt_chip_power_up);
+static DEVICE_ATTR_RO(nvt_chip_sleep);
+static DEVICE_ATTR_RO(nvt_chip_wakeup);
+static DEVICE_ATTR_RW(nvt_touch_suppress_ms);
 
 static struct attribute *nvt_ts_attributes[] = {
 	&dev_attr_nvt_fw_version.attr,
@@ -1688,7 +1707,8 @@ static struct attribute *nvt_ts_attributes[] = {
 	&dev_attr_nvt_chip_power_up.attr,
 	&dev_attr_nvt_chip_sleep.attr,
 	&dev_attr_nvt_chip_wakeup.attr,
-	NULL
+	&dev_attr_nvt_touch_suppress_ms.attr,
+	NULL,
 };
 
 static struct attribute_group nvt_ts_attribute_group = {

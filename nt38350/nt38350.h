@@ -168,7 +168,7 @@ struct nvt_ts_data {
 	int32_t nfc_gpio;
 	uint32_t nfc_active_jiffies;
 	uint32_t nfc_debounce_jiffies;
-	atomic64_t nfc_inactive_time;
+	atomic64_t touch_inactive_time;
 	atomic_t log_skipped_touch;
 	struct mutex lock;
 	const struct nvt_ts_mem_map *mmap;
@@ -234,6 +234,8 @@ extern int32_t nvt_set_page(uint16_t i2c_addr, uint32_t addr);
 extern int32_t nvt_chip_id_info(uint8_t proc_chip_id[]);
 extern int32_t nvt_ts_enter_power_down(void);
 extern int32_t nvt_ts_enter_sleep(void);
+extern void nvt_change_mode(uint8_t mode);
+extern void nvt_ts_touch_suprress(unsigned int latency_jiffies);
 
 //---for sysfs---
 extern void nvt_touch_sysfs_deinit(void);
