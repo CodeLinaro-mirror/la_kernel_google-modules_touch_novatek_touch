@@ -1016,21 +1016,46 @@ static void nvt_esd_check_func(struct work_struct *work)
 }
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 
-void stats_timer_func(struct timer_list *arg) {
+static void report_touch_stats(void)
+{
 	unsigned long flags;
 	struct nvt_ts_touch_stats local;
 
 	spin_lock_irqsave(&ts->stats_lock, flags);
 	local = ts->stats;
-	ts->stats.count = 0;
+	ts->stats.event_count = 0;
+	ts->stats.ignore_count = 0;
 	spin_unlock_irqrestore(&ts->stats_lock, flags);
 
-	if (local.count) {
-		NVT_LOG("%u touch events in %u ms (last was %u ms ago)\n",
-		        local.count,
-		        jiffies_to_msecs((long)local.last - (long)local.first),
-		        jiffies_to_msecs((long)jiffies - (long)local.last));
+	if (local.event_count || local.ignore_count) {
+		NVT_LOG("%u + %u touch events in %u ms (last was %u ms ago)\n", //
+			local.event_count, local.ignore_count,
+			jiffies_to_msecs((long)local.last - (long)local.first),
+			jiffies_to_msecs((long)jiffies - (long)local.last));
 	}
+}
+
+static void stats_timer_func(struct timer_list *arg)
+{
+	report_touch_stats();
+}
+
+static irqreturn_t nvt_ts_irq_func(int irq, void *data)
+{
+	unsigned long flags;
+	struct irq_desc *desc = irq_to_desc(irq);
+	irqreturn_t ret = IRQ_NONE;
+
+	raw_spin_lock_irqsave(&desc->lock, flags);
+	ret = (desc->threads_oneshot) ? IRQ_HANDLED : IRQ_WAKE_THREAD;
+	raw_spin_unlock_irqrestore(&desc->lock, flags);
+
+	if (ret == IRQ_HANDLED) {
+		spin_lock_irqsave(&ts->stats_lock, flags);
+		++ts->stats.ignore_count;
+		spin_unlock_irqrestore(&ts->stats_lock, flags);
+	}
+	return ret;
 }
 
 #define POINT_DATA_LEN 17
@@ -1069,11 +1094,11 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	current_time = jiffies;
 	spin_lock_irqsave(&ts->stats_lock, flags);
 
-	if (ts->stats.count == 0) {
+	if (ts->stats.event_count == 0)
 		ts->stats.first = current_time;
-	}
+
 	ts->stats.last = current_time;
-	ts->stats.count += 1;
+	++ts->stats.event_count;
 
 	spin_unlock_irqrestore(&ts->stats_lock, flags);
 
@@ -1095,14 +1120,15 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 		return IRQ_HANDLED;
 	}
 
-/*
+#if defined(NVT_TOUCH_DEBUG_I2C_BUFFER)
 	//--- dump I2C buf ---
 	for (i = 0; i < 2; i++) {
-		printk("%02X %02X %02X %02X %02X %02X  ",
-			point_data[1+i*6], point_data[2+i*6], point_data[3+i*6], point_data[4+i*6], point_data[5+i*6], point_data[6+i*6]);
+		NVT_LOG("%02X %02X %02X %02X %02X %02X  ", //
+			point_data[1 + i * 6], point_data[2 + i * 6], point_data[3 + i * 6],
+			point_data[4 + i * 6], point_data[5 + i * 6], point_data[6 + i * 6]);
 	}
-	printk("\n");
-*/
+	NVT_LOG("\n");
+#endif
 
 	if (nvt_fw_recovery(point_data)) {
 #if NVT_TOUCH_ESD_PROTECT
@@ -1776,8 +1802,8 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	if (client->irq) {
 		NVT_LOG("int_trigger_type=%d\n", ts->int_trigger_type);
 		ts->irq_enabled = true;
-		ret = request_threaded_irq(client->irq, NULL, nvt_ts_work_func,
-				ts->int_trigger_type | IRQF_ONESHOT, NVT_I2C_NAME, ts);
+		ret = request_threaded_irq(client->irq, nvt_ts_irq_func, nvt_ts_work_func,
+					   ts->int_trigger_type | IRQF_ONESHOT, NVT_I2C_NAME, ts);
 		if (ret != 0) {
 			NVT_ERR("request irq failed. ret=%d\n", ret);
 			goto err_int_request_failed;
@@ -2175,25 +2201,13 @@ static int32_t nvt_ts_display_resume(struct device *dev)
 	return ret;
 }
 
-static int nvt_ts_suspend(struct device *dev) {
-	unsigned long flags;
-	struct nvt_ts_touch_stats local;
-
+static int nvt_ts_suspend(struct device *dev)
+{
 	NVT_LOG("disabling IRQ\n");
 	nvt_irq_enable(false);
+	del_timer(&ts->stats_timer);
 
-	spin_lock_irqsave(&ts->stats_lock, flags);
-	local = ts->stats;
-	ts->stats.count = 0;
-	spin_unlock_irqrestore(&ts->stats_lock, flags);
-
-	if (local.count) {
-		NVT_LOG("%u touch events in %u ms (last was %u ms ago)\n",
-		        local.count,
-		        jiffies_to_msecs((long)local.last - (long)local.first),
-		        jiffies_to_msecs((long)jiffies - (long)local.last));
-		del_timer(&ts->stats_timer);
-	}
+	report_touch_stats();
 
 	return 0;
 }

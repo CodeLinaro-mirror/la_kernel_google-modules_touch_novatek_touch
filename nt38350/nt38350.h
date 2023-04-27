@@ -128,7 +128,8 @@ extern const uint16_t gesture_key_array[];
 struct nvt_ts_touch_stats {
 	unsigned long first; // Time of first touch in jiffies
 	unsigned long last; // Time of last touch in jiffies
-	uint32_t count; // Number of events in cluster
+	uint32_t event_count; // Number of events in cluster
+	uint32_t ignore_count; // Number of INTs ignored
 };
 
 #define NVT_TRIMID_LEN 9
