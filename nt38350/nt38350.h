@@ -166,6 +166,7 @@ struct nvt_ts_data {
 	struct nvt_ts_touch_stats stats;
 	spinlock_t stats_lock;
 	struct timer_list stats_timer;
+	ktime_t timestamp; /* time that the event was first received from the touch IC */
 	int32_t nfc_gpio;
 	uint32_t nfc_active_jiffies;
 	uint32_t nfc_debounce_jiffies;

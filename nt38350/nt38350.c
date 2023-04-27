@@ -1050,7 +1050,9 @@ static irqreturn_t nvt_ts_irq_func(int irq, void *data)
 	ret = (desc->threads_oneshot) ? IRQ_HANDLED : IRQ_WAKE_THREAD;
 	raw_spin_unlock_irqrestore(&desc->lock, flags);
 
-	if (ret == IRQ_HANDLED) {
+	if (ret == IRQ_WAKE_THREAD) {
+		ts->timestamp = ktime_get();
+	} else {
 		spin_lock_irqsave(&ts->stats_lock, flags);
 		++ts->stats.ignore_count;
 		spin_unlock_irqrestore(&ts->stats_lock, flags);
@@ -1136,6 +1138,8 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 		goto XFER_ERROR;
 	}
+
+	input_set_timestamp(ts->input_dev, ts->timestamp);
 
 #if PALM_GESTURE
 	input_id = (uint8_t)(point_data[1] >> 3);
