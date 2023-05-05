@@ -579,11 +579,11 @@ static const struct file_operations nvt_diff_fops = {
 #define CMD_FDM_MODE 0x32
 #define CMD_HOPPING_FREQ1 0x41
 #define CMD_HOPPING_FREQ2 0x42
-#define CMD_ACTVE_MODE 0x66
+#define CMD_ACTVE_MODE 0x01
 #define INIT_MODE 0x00
-#define ACTVE_MODE 0x40
+#define ACTVE_MODE 0x01
 
-#define SCAN_MODE_STATUS_ADDR 0x20AA0
+#define SCAN_MODE_STATUS_ADDR 0x20051
 
 int32_t nvt_customizeCmd_store(uint8_t u8Cmd, uint8_t u8SubCmd, uint16_t len) {
 	uint8_t buf[4] = {0};
@@ -773,7 +773,7 @@ static ssize_t nvt_scan_mode_write(struct file *filp, const char __user *buffer,
 
 	switch (input) {
 		case 1: //Active mode
-			nvt_customizeCmd_store(CMD_ACTVE_MODE,0x00,2);
+			nvt_customizeCmd_store(CMD_CHANGE_SCAN,CMD_ACTVE_MODE,3);
 			break;
 		case 2://Doze mode
 			nvt_customizeCmd_store(CMD_CHANGE_SCAN,CMD_DOZE_MODE,3);
