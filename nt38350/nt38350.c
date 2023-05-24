@@ -27,6 +27,7 @@
 #if NVT_TOUCH_ESD_PROTECT
 #include <linux/jiffies.h>
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
+#include "nanohub_exports.h"
 
 /* Set tap_coordinates module parameter for coordinates on Tap-to-Wake gesture instead of keycode */
 static int tap_coordinates=0;
@@ -867,6 +868,61 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 }
 #endif
 
+struct mcu_input_message {
+	uint8_t type;
+	uint32_t code;
+	int32_t value;
+} __packed;
+
+static inline void assign_input_message(uint8_t type, uint32_t code, int32_t value,
+					struct mcu_input_message *input)
+{
+	if (unlikely(input == NULL))
+		return;
+
+	memcpy(&input->type, &type, sizeof(input->type));
+	memcpy(&input->code, &code, sizeof(input->code));
+	memcpy(&input->value, &value, sizeof(input->value));
+}
+
+static int nvt_send_mcu_message(unsigned int type, unsigned int code, int value)
+{
+	ssize_t bytes;
+	struct mcu_input_message input;
+
+	assign_input_message(type, code, value, &input);
+
+	bytes = nanohub_send_message(NANOHUB_TOUCH_CHANNEL_ID, (const char *)&input, sizeof(input));
+	if (bytes != sizeof(input)) {
+		NVT_ERR("MCU Bytes sent expected = %zd, actual = %zd\n", sizeof(input), bytes);
+		return -EIO;
+	}
+	return 0;
+}
+
+static inline void nvt_mcu_report_key(unsigned int code, int value)
+{
+	nvt_send_mcu_message(EV_KEY, code, value);
+}
+
+static inline void nvt_mcu_report_abs(unsigned int code, int value)
+{
+	nvt_send_mcu_message(EV_ABS, code, value);
+}
+
+static inline void nvt_mcu_sync(void)
+{
+	nvt_send_mcu_message(EV_SYN, SYN_REPORT, 0);
+}
+
+static void nvt_mcu_send_key(uint32_t keycode)
+{
+	nvt_mcu_report_key(keycode, 1);
+	nvt_mcu_sync();
+	nvt_mcu_report_key(keycode, 0);
+	nvt_mcu_sync();
+}
+
 /*******************************************************
 Description:
 	Novatek touchscreen parse device tree function.
@@ -1145,8 +1201,11 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	input_id = (uint8_t)(point_data[1] >> 3);
 	if ((input_id == DATA_PROTOCOL) && (point_data[2] == FUNCPAGE_PALM)) {
 		if (point_data[3] == 1) {
-			NVT_LOG("Palm On\n");
-			nvt_send_key(ts->input_dev, KEY_SLEEP);
+			NVT_LOG("Palm On. idle mode %d\n", ts->idle_mode);
+			if (ts->idle_mode)
+				nvt_mcu_send_key(KEY_SLEEP);
+			else
+				nvt_send_key(ts->input_dev, KEY_SLEEP);
 		}
 		mutex_unlock(&ts->lock);
 		return IRQ_HANDLED;

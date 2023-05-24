@@ -2,9 +2,14 @@
 # Makefile for the Novatek NT38350 touchscreen driver.
 #
 
+EXTRA_INCLUDE ?= -I$(KERNEL_SRC)/../google-modules/nanohub/
+EXTRA_SYMBOLS ?= $(OUT_DIR)/../google-modules/nanohub/Module.symvers
+
 default: all
 
-KBUILD_OPTIONS += CONFIG_TOUCHSCREEN_NT38350=m
+KBUILD_OPTIONS += CONFIG_TOUCHSCREEN_NT38350=m \
+		  ccflags-y=$(EXTRA_INCLUDE) \
+		  KBUILD_EXTRA_SYMBOLS="$(EXTRA_SYMBOLS)"
 
 all:
 	$(MAKE) -C $(KERNEL_SRC) M=$(M) modules $(KBUILD_OPTIONS)
