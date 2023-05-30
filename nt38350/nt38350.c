@@ -1162,7 +1162,6 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			 */
 			NVT_LOG("Resuming due to active touch\n");
 			nvt_ts_display_resume_locked(&ts->client->dev);
-			ts->idle_mode = false;
 			keycode = gesture_key_array[3];
 			nvt_send_key(ts->input_dev, keycode);
 		}
@@ -2067,6 +2066,27 @@ static void nvt_ts_shutdown(struct i2c_client *client)
 
 /*******************************************************
 Description:
+	Novatek touchscreen driver idle function.
+
+return:
+	Executive outcomes. 0---succeed.
+*******************************************************/
+static int32_t nvt_ts_display_idle()
+{
+	mutex_lock(&ts->lock);
+
+	NVT_LOG("start\n");
+
+	ts->idle_mode = true;
+
+	NVT_LOG("end\n");
+
+	mutex_unlock(&ts->lock);
+	return 0;
+}
+
+/*******************************************************
+Description:
 	Novatek touchscreen driver suspend function.
 
 return:
@@ -2099,6 +2119,7 @@ static int32_t nvt_ts_display_suspend(struct device *dev)
 	NVT_LOG("start\n");
 
 	bTouchIsAwake = 0;
+	ts->idle_mode = false;
 
 #if WAKEUP_GESTURE
 	//---write command to enter "wakeup gesture mode"---
@@ -2149,6 +2170,7 @@ return:
 *******************************************************/
 static int32_t nvt_ts_display_resume_locked(struct device *dev)
 {
+	ts->idle_mode = false;
 	if (bTouchIsAwake) {
 		NVT_LOG("Touch is already resume\n");
 		return 0;
@@ -2188,8 +2210,7 @@ static int32_t nvt_ts_display_resume_locked(struct device *dev)
 
 /*******************************************************
 Description:
-	Novatek touchscreen driver resume function (locked).
-	ts lock must be held before calling this.
+	Novatek touchscreen driver resume function.
 
 return:
 	Executive outcomes. 0---succeed.
@@ -2285,13 +2306,10 @@ static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
 
 	switch (notification->notif_type) {
 		case DRM_PANEL_EVENT_UNBLANK:
-			if (notification->notif_data.early_trigger) {
+			if (notification->notif_data.early_trigger)
 				NVT_LOG("resume notification pre commit\n");
-			} else {
-				if (ts->idle_mode)
-					ts->idle_mode = false;
+			else
 				nvt_ts_display_resume(&ts->client->dev);
-			}
 			break;
 
 		case DRM_PANEL_EVENT_BLANK:
@@ -2302,8 +2320,7 @@ static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
 			break;
 
 		case DRM_PANEL_EVENT_BLANK_LP:
-			NVT_LOG("received lp event\n");
-			ts->idle_mode = true;
+			nvt_ts_display_idle();
 			break;
 
 		case DRM_PANEL_EVENT_FPS_CHANGE:
