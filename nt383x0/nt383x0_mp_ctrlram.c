@@ -17,8 +17,8 @@
 #include <linux/seq_file.h>
 #include <linux/slab.h>
 
-#include "nt38350.h"
-#include "nt38350_mp_ctrlram.h"
+#include "nt383x0.h"
+#include "nt383x0_mp_ctrlram.h"
 
 #if NVT_TOUCH_MP
 

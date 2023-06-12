@@ -23,7 +23,7 @@
 #include <linux/of_irq.h>
 #include <linux/timer.h>
 
-#include "nt38350.h"
+#include "nt383x0.h"
 #if NVT_TOUCH_ESD_PROTECT
 #include <linux/jiffies.h>
 #endif /* #if NVT_TOUCH_ESD_PROTECT */

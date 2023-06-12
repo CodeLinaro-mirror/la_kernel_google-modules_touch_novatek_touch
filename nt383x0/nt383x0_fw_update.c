@@ -15,7 +15,7 @@
 
 #include <linux/firmware.h>
 
-#include "nt38350.h"
+#include "nt383x0.h"
 
 #if BOOT_UPDATE_FIRMWARE
 

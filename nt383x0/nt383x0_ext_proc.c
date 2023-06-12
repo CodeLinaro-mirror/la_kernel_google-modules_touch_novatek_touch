@@ -17,7 +17,7 @@
 #include <linux/proc_fs.h>
 #include <linux/seq_file.h>
 
-#include "nt38350.h"
+#include "nt383x0.h"
 
 #if NVT_TOUCH_EXT_PROC
 #define NVT_FW_VERSION "nvt_fw_version"
