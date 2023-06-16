@@ -1192,10 +1192,9 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	if ((input_id == DATA_PROTOCOL) && (point_data[2] == FUNCPAGE_PALM)) {
 		if (point_data[3] == 1) {
 			NVT_LOG("Palm On. idle mode %d\n", ts->idle_mode);
-			if (ts->idle_mode)
-				nvt_mcu_send_key(KEY_SLEEP);
-			else
+			if (!ts->idle_mode)
 				nvt_send_key(ts->input_dev, KEY_SLEEP);
+			nvt_mcu_send_key(KEY_SLEEP);
 		}
 		mutex_unlock(&ts->lock);
 		return IRQ_HANDLED;
