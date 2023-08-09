@@ -747,6 +747,36 @@ static void nvt_send_key(struct input_dev *dev, uint32_t keycode)
 
 /*******************************************************
 Description:
+	Release all active touches on screen.
+
+return:
+	n.a.
+*******************************************************/
+static void nvt_release_touches(void)
+{
+#if MT_PROTOCOL_B
+	uint32_t i = 0;
+#endif
+
+	/* release all touches */
+#if MT_PROTOCOL_B
+	for (i = 0; i < ts->max_touch_num; i++) {
+		input_mt_slot(ts->input_dev, i);
+		input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
+		input_report_abs(ts->input_dev, ABS_MT_PRESSURE, 0);
+		input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, false);
+	}
+	input_mt_sync_frame(ts->input_dev);
+#else
+	input_report_key(ts->input_dev, BTN_TOUCH, 0);
+	input_mt_sync(ts->input_dev);
+#endif
+
+	input_sync(ts->input_dev);
+}
+
+/*******************************************************
+Description:
 	Novatek touchscreen wake up gesture key report function.
 
 return:
@@ -791,7 +821,8 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 				break;
 			}
 
-			NVT_LOG("Gesture : Tap to Wake, coordinates instead of keycode.\n");
+			NVT_LOG("Gesture : Tap to Wake, coordinates (%d,%d) instead of keycode.\n",
+				input_x, input_y);
 			/* Send finger down */
 			input_mt_slot(ts->input_dev, 0);
 			input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, true);
@@ -801,14 +832,14 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 			 * touch is interpreted as a hover.
 			 */
 			input_report_abs(ts->input_dev, ABS_MT_PRESSURE, 0x300);
-			input_report_key(ts->input_dev, BTN_TOUCH, 1);
+			input_mt_sync_frame(ts->input_dev);
 			input_sync(ts->input_dev);
 
 			/* Send finger up */
 			input_mt_slot(ts->input_dev, 0);
 			input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
 			input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, false);
-			input_report_key(ts->input_dev, BTN_TOUCH, 0);
+			input_mt_sync_frame(ts->input_dev);
 			input_sync(ts->input_dev);
 			break;
 		}
@@ -1268,6 +1299,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			input_report_abs(ts->input_dev, ABS_MT_PRESSURE, input_p);
 
 #if MT_PROTOCOL_B
+			input_mt_sync_frame(ts->input_dev);
 #else /* MT_PROTOCOL_B */
 			input_mt_sync(ts->input_dev);
 #endif /* MT_PROTOCOL_B */
@@ -1286,10 +1318,10 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 		}
 	}
 
-	input_report_key(ts->input_dev, BTN_TOUCH, (finger_cnt > 0));
+	input_mt_sync_frame(ts->input_dev);
 #else /* MT_PROTOCOL_B */
+	input_report_key(ts->input_dev, BTN_TOUCH, (finger_cnt > 0));
 	if (finger_cnt == 0) {
-		input_report_key(ts->input_dev, BTN_TOUCH, 0);
 		input_mt_sync(ts->input_dev);
 	}
 #endif /* MT_PROTOCOL_B */
@@ -2136,6 +2168,9 @@ static int32_t nvt_ts_display_idle()
 	NVT_LOG("end\n");
 
 	mutex_unlock(&ts->lock);
+
+	nvt_release_touches();
+
 	return 0;
 }
 
@@ -2148,10 +2183,7 @@ return:
 *******************************************************/
 static int32_t nvt_ts_display_suspend(struct device *dev)
 {
-	uint8_t buf[4] = {0};
-#if MT_PROTOCOL_B
-	uint32_t i = 0;
-#endif
+	uint8_t buf[4] = { 0 };
 
 	if (!bTouchIsAwake) {
 		NVT_LOG("Touch is already suspend\n");
@@ -2193,20 +2225,7 @@ static int32_t nvt_ts_display_suspend(struct device *dev)
 
 	mutex_unlock(&ts->lock);
 
-	/* release all touches */
-#if MT_PROTOCOL_B
-	for (i = 0; i < ts->max_touch_num; i++) {
-		input_mt_slot(ts->input_dev, i);
-		input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
-		input_report_abs(ts->input_dev, ABS_MT_PRESSURE, 0);
-		input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, 0);
-	}
-#endif
-	input_report_key(ts->input_dev, BTN_TOUCH, 0);
-#if !MT_PROTOCOL_B
-	input_mt_sync(ts->input_dev);
-#endif
-	input_sync(ts->input_dev);
+	nvt_release_touches();
 
 	msleep(50);
 
@@ -2361,20 +2380,25 @@ static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
 
 	switch (notification->notif_type) {
 		case DRM_PANEL_EVENT_UNBLANK:
-			if (notification->notif_data.early_trigger)
+			if (notification->notif_data.early_trigger) {
 				NVT_LOG("resume notification pre commit\n");
-			else
+			} else {
+				NVT_LOG("resume notification post commit\n");
 				nvt_ts_display_resume(&ts->client->dev);
+			}
 			break;
 
 		case DRM_PANEL_EVENT_BLANK:
-			if (notification->notif_data.early_trigger)
+			if (notification->notif_data.early_trigger) {
+				NVT_LOG("suspend notification pre commit\n");
 				nvt_ts_display_suspend(&ts->client->dev);
-			else
+			} else {
 				NVT_LOG("suspend notification post commit\n");
+			}
 			break;
 
 		case DRM_PANEL_EVENT_BLANK_LP:
+			NVT_LOG("display idle notification\n");
 			nvt_ts_display_idle();
 			break;
 
