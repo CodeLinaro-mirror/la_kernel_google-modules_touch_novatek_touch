@@ -110,6 +110,13 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #define FUNCPAGE_GESTURE         1
 #define FUNCPAGE_PALM            4
 
+/* first firmware version enable gesture mode by default*/
+#define DEFAULT_GESTURE_MODE_BOE_FW_VER	       0x08
+#define DEFAULT_GESTURE_MODE_SDC_FW_VER	       0x05
+#define DEFAULT_GESTURE_MODE_SELENE_BOE_FW_VER 0x04
+#define DEFAULT_GESTURE_MODE_SELENE_SDC_FW_VER 0x04
+#define DEFAULT_GESTURE_MODE_LUNA_BOE_FW_VER   0x05
+
 #if WAKEUP_GESTURE
 extern const uint16_t gesture_key_array[];
 #endif
@@ -182,6 +189,7 @@ struct nvt_ts_data {
 	char trimid[NVT_TRIMID_LEN+1];
 	const char *fw_name;
 	bool standby;
+	bool gesture_by_default;
 };
 
 struct nvt_ts_input_event {
