@@ -1577,6 +1577,14 @@ static void nvt_ts_input_close(struct input_dev *dev) {
 	disable_irq_wake(irq);
 }
 
+static bool nvt_check_default_gesture_mode_enable(void)
+{
+	return ts->fw_name && ((strcmp(ts->fw_name, "novatek_ts_fw_boe.bin") == 0 &&
+				ts->fw_ver >= DEFAULT_GESTURE_MODE_BOE_FW_VER) ||
+			       (strcmp(ts->fw_name, "novatek_ts_fw_sdc.bin") == 0 &&
+				ts->fw_ver >= DEFAULT_GESTURE_MODE_SDC_FW_VER));
+}
+
 /*******************************************************
 Description:
 	Novatek touchscreen driver probe function.
@@ -1677,7 +1685,7 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	nvt_bootloader_reset();
 	nvt_check_fw_reset_state(RESET_STATE_INIT);
 	nvt_get_fw_info();
-
+	ts->gesture_by_default = nvt_check_default_gesture_mode_enable();
 	//---allocate input device---
 	ts->input_dev = input_allocate_device();
 	if (ts->input_dev == NULL) {
@@ -2208,12 +2216,17 @@ static int32_t nvt_ts_display_suspend(struct device *dev)
 	ts->idle_mode = false;
 
 	if (ts->standby) {
-		//---write command to enter "wakeup gesture mode"---
-		buf[0] = EVENT_MAP_HOST_CMD;
-		buf[1] = WAKEUP_GESTURE_MODE;
-		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
-
-		NVT_LOG("Enabled touch wakeup gesture\n");
+		if (ts->gesture_by_default) {
+			NVT_LOG("Enabled touch wakeup gesture by default, fw version:%02X\n",
+				ts->fw_ver);
+		} else {
+			//---write command to enter "wakeup gesture mode"---
+			buf[0] = EVENT_MAP_HOST_CMD;
+			buf[1] = WAKEUP_GESTURE_MODE;
+			CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
+			NVT_LOG("Enabled touch wakeup gesture by i2c commands, fw version:%02X\n",
+				ts->fw_ver);
+		}
 	} else {
 		//---write command to enter "deep sleep mode"---
 		buf[0] = EVENT_MAP_HOST_CMD;
