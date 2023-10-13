@@ -16,7 +16,8 @@
 #define CHIP_VER_TRIM_OLD_ADDR 0x1F64E
 
 struct nvt_ts_mem_map {
-	uint32_t EVENT_BUF_ADDR;
+	uint32_t EVENT_BUF_BEGIN_ADDR;
+	uint32_t EVENT_BUF_END_ADDR;
 	uint32_t RAW_PIPE0_ADDR;
 	uint32_t RAW_PIPE1_ADDR;
 	uint32_t BASELINE_ADDR;
@@ -29,6 +30,14 @@ struct nvt_ts_mem_map {
 	uint32_t DIFF_BTN_PIPE1_ADDR;
 	uint32_t READ_FLASH_CHECKSUM_ADDR;
 	uint32_t RW_FLASH_DATA_ADDR;
+	uint32_t FW_HISTORY_BEGIN_ADDR;
+	uint32_t FW_HISTORY_END_ADDR;
+	uint32_t FW_HISTORY_MID_ADDR;
+	uint32_t FW_HISTORY_WDT_ADDR;
+	uint32_t FW_STATE_BEGIN_ADDR;
+	uint32_t FW_STATE_END_ADDR;
+	uint32_t FW_VERSION_ADDR;
+	uint32_t FW_PID_ADDR;
 };
 
 struct nvt_ts_hw_info {
@@ -37,7 +46,8 @@ struct nvt_ts_hw_info {
 
 
 static const struct nvt_ts_mem_map NT38350_memory_map = {
-	.EVENT_BUF_ADDR           = 0x20000,
+	.EVENT_BUF_BEGIN_ADDR     = 0x20000,
+	.EVENT_BUF_END_ADDR       = 0x20011,
 	.RAW_PIPE0_ADDR           = 0x20160,
 	.RAW_PIPE1_ADDR           = 0x20660,
 	.BASELINE_ADDR            = 0x20268,
@@ -50,10 +60,19 @@ static const struct nvt_ts_mem_map NT38350_memory_map = {
 	.DIFF_BTN_PIPE1_ADDR      = 0x20760,
 	.READ_FLASH_CHECKSUM_ADDR = 0x21000,
 	.RW_FLASH_DATA_ADDR       = 0x21002,
+	.FW_HISTORY_BEGIN_ADDR    = 0x20A00,
+	.FW_HISTORY_END_ADDR      = 0x20AA0,
+	.FW_HISTORY_MID_ADDR      = 0x20A50,
+	.FW_HISTORY_WDT_ADDR      = 0x209C8,
+	.FW_STATE_BEGIN_ADDR      = 0x20050,
+	.FW_STATE_END_ADDR        = 0x20062,
+	.FW_VERSION_ADDR          = 0x20AC0,
+	.FW_PID_ADDR              = 0x20AD6,
 };
 
 static const struct nvt_ts_mem_map NT38360_memory_map = {
-	.EVENT_BUF_ADDR           = 0x20000,
+	.EVENT_BUF_BEGIN_ADDR     = 0x20000,
+	.EVENT_BUF_END_ADDR       = 0x20011,
 	.RAW_PIPE0_ADDR           = 0x201E0,
 	.RAW_PIPE1_ADDR           = 0x208E0,
 	.BASELINE_ADDR            = 0x20328,
@@ -66,6 +85,14 @@ static const struct nvt_ts_mem_map NT38360_memory_map = {
 	.DIFF_BTN_PIPE1_ADDR      = 0x209A8,
 	.READ_FLASH_CHECKSUM_ADDR = 0x21000,
 	.RW_FLASH_DATA_ADDR       = 0x21002,
+	.FW_HISTORY_BEGIN_ADDR    = 0x20E00,
+	.FW_HISTORY_END_ADDR      = 0x20EA0,
+	.FW_HISTORY_MID_ADDR      = 0x20E50,
+	.FW_HISTORY_WDT_ADDR      = 0x20CCC,
+	.FW_STATE_BEGIN_ADDR      = 0x20050,
+	.FW_STATE_END_ADDR        = 0x20062,
+	.FW_VERSION_ADDR          = 0x20EC0,
+	.FW_PID_ADDR              = 0x20ED6,
 };
 
 static struct nvt_ts_hw_info NT38350_hw_info = {

@@ -38,6 +38,7 @@
 #define BUS_TRANSFER_LENGTH  64
 
 #define XDATA_SECTOR_SIZE   256
+#define NVT_DUMP_BUFFER_SIZE 2048
 
 static uint8_t xdata_tmp[2048] = {0};
 static int32_t xdata[2048] = {0};
@@ -70,7 +71,8 @@ uint8_t nvt_get_fw_pipe(void)
 	uint8_t buf[8]= {0};
 
 	//---set xdata index to EVENT BUF ADDR---
-	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE);
+	nvt_set_page(I2C_FW_Address,
+		     ts->mmap->EVENT_BUF_BEGIN_ADDR | EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE);
 
 	//---read fw status---
 	buf[0] = EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE;
@@ -147,7 +149,7 @@ void nvt_read_mdata(uint32_t xdata_addr, uint32_t xdata_btn_addr)
 #endif
 
 	//---set xdata index to EVENT BUF ADDR---
-	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR);
+	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR);
 }
 
 /*******************************************************
@@ -592,7 +594,7 @@ int32_t nvt_customizeCmd_store(uint8_t u8Cmd, uint8_t u8SubCmd, uint16_t len) {
 
 
 	//---set xdata index to EVENT BUF ADDR---
-	ret = nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HOST_CMD);
+	ret = nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR | EVENT_MAP_HOST_CMD);
 	if (ret < 0) {
 		NVT_ERR("Set event buffer index fail!\n");
 		return ret;
@@ -639,7 +641,7 @@ uint8_t nvt_customizeCmd_show(int32_t start_addr) {
 	result = buf[1];
 
 	//---set xdata index to EVENT BUF ADDR---
-	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR);
+	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR);
 
 	return  result;
 }
@@ -979,7 +981,8 @@ static ssize_t nvt_sensing_write(struct file *filp, const char __user *buffer, s
 	switch (input) {
 		case 0:
 			//---set xdata index to EVENT BUF ADDR---
-			nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HOST_CMD);
+			nvt_set_page(I2C_FW_Address,
+				     ts->mmap->EVENT_BUF_BEGIN_ADDR | EVENT_MAP_HOST_CMD);
 
 			buf[0] = EVENT_MAP_HOST_CMD;
 			buf[1] = 0x12;
@@ -1050,27 +1053,24 @@ Description:
 return:
 Read:
 	fw history event log
-	@0x209C8 1 bytes
-	@0x20A00 64 bytes
-	@0x20A50 64 bytes
+	@FW_HISTORY_WDT_ADDR 1 bytes
+	@FW_HISTORY_BEGIN_ADDR 64 bytes
+	@FW_HISTORY_MID_ADDR 64 bytes
 Write:
 	0:inital fw history log
 *******************************************************/
-#define HISTORY_EVENT_ADDR1 0x20A00
-#define HISTORY_EVENT_ADDR2 0x20A50
-#define HISTORY_WDT_ADDR 0x209C8
 static int32_t c_history_event_show(struct seq_file *m, void *v)
 {
 	int32_t i = 0;
 	int32_t j = 0;
 
-	seq_printf(m, "Addr:[0x%5X]\n", HISTORY_WDT_ADDR);
+	seq_printf(m, "Addr:[0x%5X]\n", ts->mmap->FW_HISTORY_WDT_ADDR);
 	seq_printf(m, "%2X\n", xdata_tmp[0]);
 
-	seq_printf(m, "Addr:[0x%5X]\n", HISTORY_EVENT_ADDR1);
+	seq_printf(m, "Addr:[0x%5X]\n", ts->mmap->FW_HISTORY_BEGIN_ADDR);
 	for (i = 0; i < 2; i++) {
 		if(i == 1) {
-			seq_printf(m, "Addr:[0x%5X]\n", HISTORY_EVENT_ADDR2);
+			seq_printf(m, "Addr:[0x%5X]\n", ts->mmap->FW_HISTORY_MID_ADDR);
 		}
 		for (j = 0; j < 64; j++) {
 			seq_printf(m, "%2X, ", xdata_tmp[1 + i * 64 + j]);
@@ -1102,14 +1102,14 @@ static int32_t nvt_history_event_open(struct inode *inode, struct file *file)
 	NVT_LOG("++\n");
 
 	//---read WDT log---
-	nvt_set_page(I2C_FW_Address, HISTORY_WDT_ADDR);
-	buf[0] = HISTORY_WDT_ADDR & 0xFF;
+	nvt_set_page(I2C_FW_Address, ts->mmap->FW_HISTORY_WDT_ADDR);
+	buf[0] = ts->mmap->FW_HISTORY_WDT_ADDR & 0xFF;
 	CTP_I2C_READ(ts->client, I2C_FW_Address, buf, 2);
 	xdata_tmp[j++] = buf[1];
 
 	//---read history event buffer 1---
-	nvt_set_page(I2C_FW_Address, HISTORY_EVENT_ADDR1);
-	buf[0] = HISTORY_EVENT_ADDR1 & 0xFF;
+	nvt_set_page(I2C_FW_Address, ts->mmap->FW_HISTORY_BEGIN_ADDR);
+	buf[0] = ts->mmap->FW_HISTORY_BEGIN_ADDR & 0xFF;
 	CTP_I2C_READ(ts->client, I2C_FW_Address, buf, BUS_TRANSFER_LENGTH + 1);
 
 	//---copy buf to xdata_tmp---
@@ -1118,7 +1118,7 @@ static int32_t nvt_history_event_open(struct inode *inode, struct file *file)
 	}
 
 	//---read history event buffer 2---
-	buf[0] = HISTORY_EVENT_ADDR2 & 0xFF;
+	buf[0] = ts->mmap->FW_HISTORY_MID_ADDR & 0xFF;
 	CTP_I2C_READ(ts->client, I2C_FW_Address, buf, BUS_TRANSFER_LENGTH + 1);
 
 	//---copy buf to xdata_tmp---
@@ -1127,7 +1127,7 @@ static int32_t nvt_history_event_open(struct inode *inode, struct file *file)
 	}
 
 	//---set xdata index to EVENT BUF ADDR---
-	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR);
+	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR);
 
 	mutex_unlock(&ts->lock);
 
@@ -1373,12 +1373,27 @@ static ssize_t nvt_fw_version_show(struct device *dev,
 			 ts->fw_ver, ts->x_num, ts->y_num, ts->max_button_num);
 }
 
-static ssize_t nvt_baseline_show(struct device *dev,
-		struct device_attribute *attr, char *buf)
+static ssize_t dump_touch_frame(char *buf, uint32_t max_size, char *dump_data_name)
 {
 	int32_t x = 0;
 	int32_t y = 0;
 	int32_t iArrayIndex = 0;
+	uint32_t ret = 0;
+
+	ret += scnprintf(buf + ret, max_size - ret, "%s\n", dump_data_name);
+	for (y = 0; y < ts->y_num; y++) {
+		for (x = 0; x < ts->x_num; x++) {
+			iArrayIndex = y * ts->x_num + x;
+			ret += scnprintf(buf + ret, max_size - ret, "%5d, ", xdata[iArrayIndex]);
+		}
+		ret += scnprintf(buf + ret, max_size - ret, "\n");
+	}
+	return ret;
+}
+
+static ssize_t nvt_baseline_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
 	int32_t ret = 0;
 
 	if (mutex_lock_interruptible(&ts->lock)) {
@@ -1411,15 +1426,7 @@ static ssize_t nvt_baseline_show(struct device *dev,
 	nvt_read_mdata(ts->mmap->BASELINE_ADDR, ts->mmap->BASELINE_BTN_ADDR);
 
 	nvt_change_mode(NORMAL_MODE);
-
-	for (y = 0; y < ts->y_num; y++) {
-		for (x = 0; x < ts->x_num; x++) {
-			iArrayIndex = y * ts->x_num + x;
-			ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%5d, ", xdata[iArrayIndex]);
-		}
-		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\r\n");
-	}
-
+	ret = dump_touch_frame(buf, PAGE_SIZE, "Dump baseline data:");
 	mutex_unlock(&ts->lock);
 
 	NVT_LOG("--\n");
@@ -1430,9 +1437,6 @@ static ssize_t nvt_baseline_show(struct device *dev,
 static ssize_t nvt_raw_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-	int32_t x = 0;
-	int32_t y = 0;
-	int32_t iArrayIndex = 0;
 	int32_t ret = 0;
 
 	if (mutex_lock_interruptible(&ts->lock)) {
@@ -1468,15 +1472,7 @@ static ssize_t nvt_raw_show(struct device *dev,
 		nvt_read_mdata(ts->mmap->RAW_PIPE1_ADDR, ts->mmap->RAW_BTN_PIPE1_ADDR);
 
 	nvt_change_mode(NORMAL_MODE);
-
-	for (y = 0; y < ts->y_num; y++) {
-		for (x = 0; x < ts->x_num; x++) {
-			iArrayIndex = y * ts->x_num + x;
-			ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%5d, ", xdata[iArrayIndex]);
-		}
-		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\r\n");
-	}
-
+	ret = dump_touch_frame(buf, PAGE_SIZE, "Dump raw data:");
 	mutex_unlock(&ts->lock);
 
 	NVT_LOG("--\n");
@@ -1487,9 +1483,6 @@ static ssize_t nvt_raw_show(struct device *dev,
 static ssize_t nvt_diff_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-	int32_t x = 0;
-	int32_t y = 0;
-	int32_t iArrayIndex = 0;
 	int32_t ret = 0;
 
 	if (mutex_lock_interruptible(&ts->lock)) {
@@ -1525,15 +1518,7 @@ static ssize_t nvt_diff_show(struct device *dev,
 		nvt_read_mdata(ts->mmap->DIFF_PIPE1_ADDR, ts->mmap->DIFF_BTN_PIPE1_ADDR);
 
 	nvt_change_mode(NORMAL_MODE);
-
-	for (y = 0; y < ts->y_num; y++) {
-		for (x = 0; x < ts->x_num; x++) {
-			iArrayIndex = y * ts->x_num + x;
-			ret += scnprintf(buf + ret, PAGE_SIZE - ret, "%5d, ", xdata[iArrayIndex]);
-		}
-		ret += scnprintf(buf + ret, PAGE_SIZE - ret, "\r\n");
-	}
-
+	ret = dump_touch_frame(buf, PAGE_SIZE, "Dump diff data:");
 	mutex_unlock(&ts->lock);
 
 	NVT_LOG("--\n");
@@ -1713,6 +1698,110 @@ static ssize_t nvt_standby_show(struct device *dev, struct device_attribute *att
 	return scnprintf(buf, PAGE_SIZE, "standby mode=%d\n", ts->standby);
 }
 
+ssize_t nvt_dump_raw(char *buf, uint32_t max_size)
+{
+	if (nvt_get_fw_pipe() == 0)
+		nvt_read_mdata(ts->mmap->RAW_PIPE0_ADDR, ts->mmap->RAW_BTN_PIPE0_ADDR);
+	else
+		nvt_read_mdata(ts->mmap->RAW_PIPE1_ADDR, ts->mmap->RAW_BTN_PIPE1_ADDR);
+
+	return dump_touch_frame(buf, max_size, "Dump raw data:");
+}
+
+ssize_t nvt_dump_baseline(char *buf, uint32_t max_size)
+{
+	nvt_read_mdata(ts->mmap->BASELINE_ADDR, ts->mmap->BASELINE_BTN_ADDR);
+	return dump_touch_frame(buf, max_size, "Dump baseline data:");
+}
+
+ssize_t nvt_dump_diff(char *buf, uint32_t max_size)
+{
+	if (nvt_get_fw_pipe() == 0)
+		nvt_read_mdata(ts->mmap->DIFF_PIPE0_ADDR, ts->mmap->DIFF_BTN_PIPE0_ADDR);
+	else
+		nvt_read_mdata(ts->mmap->DIFF_PIPE1_ADDR, ts->mmap->DIFF_BTN_PIPE1_ADDR);
+
+	return dump_touch_frame(buf, max_size, "Dump diff data:");
+}
+
+ssize_t nvt_customized_dump(char *log, uint32_t max_size, uint32_t start_addr, uint32_t end_addr)
+{
+	/* The first 1 byte is reserved for the i2c writing operation*/
+	uint8_t buf[NVT_DUMP_BUFFER_SIZE + 1] = { 0 };
+	uint32_t read_size = 0;
+	uint32_t ret = 0;
+	int32_t i;
+
+	if (end_addr < start_addr)
+		return 0;
+
+	read_size = end_addr - start_addr + 1;
+
+	if (read_size > NVT_DUMP_BUFFER_SIZE) {
+		NVT_ERR("The read buffer size is not enough, buffer_size=%d, read_size=%d)\n",
+			NVT_DUMP_BUFFER_SIZE, read_size);
+		return 0;
+	}
+
+	nvt_set_page(I2C_FW_Address, start_addr);
+	buf[0] = start_addr & 0xFF;
+
+	if (CTP_I2C_READ(ts->client, I2C_FW_Address, buf, read_size + 1) < 0) {
+		NVT_ERR("CTP_I2C_READ failed.(%d)\n", ret);
+		return 0;
+	}
+	ret += scnprintf(log + ret, max_size - ret, "Dump starting from %05X to %05X:\n",
+			 start_addr, end_addr);
+	for (i = 1; i <= read_size; i++)
+		ret += scnprintf(log + ret, max_size - ret, "%02X, ", buf[i]);
+	ret += scnprintf(log + ret, max_size - ret, "\n");
+	return ret;
+}
+
+ssize_t nvt_dump_fw_info(char *buf, uint32_t max_size)
+{
+	return scnprintf(buf, max_size, "fw_ver=0x%02X, PID=0x%04X\n", ts->fw_ver, ts->nvt_pid);
+}
+
+static ssize_t nvt_dump_data_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	uint32_t count = 0;
+
+	if (mutex_lock_interruptible(&ts->lock))
+		return 0;
+
+	count += nvt_dump_fw_info(buf + count, PAGE_SIZE - count);
+
+	if (nvt_clear_fw_status())
+		goto dump_exit;
+
+	// Collect firmware history event
+	count += nvt_customized_dump(buf + count, PAGE_SIZE - count,
+				     ts->mmap->FW_HISTORY_BEGIN_ADDR,
+				     ts->mmap->FW_HISTORY_END_ADDR);
+
+	// Collect event buffer
+	count += nvt_customized_dump(buf + count, PAGE_SIZE - count, ts->mmap->EVENT_BUF_BEGIN_ADDR,
+				     ts->mmap->EVENT_BUF_END_ADDR);
+
+	// Collect firmware states
+	count += nvt_customized_dump(buf + count, PAGE_SIZE - count, ts->mmap->FW_STATE_BEGIN_ADDR,
+				     ts->mmap->FW_STATE_END_ADDR);
+
+	// Collect firmware version
+	count += nvt_customized_dump(buf + count, PAGE_SIZE - count, ts->mmap->FW_VERSION_ADDR,
+				     ts->mmap->FW_VERSION_ADDR);
+
+	// Collect firmware pid
+	count += nvt_customized_dump(buf + count, PAGE_SIZE - count, ts->mmap->FW_PID_ADDR,
+				     ts->mmap->FW_PID_ADDR);
+
+dump_exit:
+	nvt_bootloader_reset();
+	mutex_unlock(&ts->lock);
+	return count;
+}
+
 static DEVICE_ATTR_RO(nvt_fw_version);
 static DEVICE_ATTR_RO(nvt_baseline);
 static DEVICE_ATTR_RO(nvt_raw);
@@ -1722,6 +1811,7 @@ static DEVICE_ATTR_RO(nvt_chip_power_down);
 static DEVICE_ATTR_RO(nvt_chip_power_up);
 static DEVICE_ATTR_RO(nvt_chip_sleep);
 static DEVICE_ATTR_RO(nvt_chip_wakeup);
+static DEVICE_ATTR_RO(nvt_dump_data);
 static DEVICE_ATTR_RW(nvt_touch_suppress_ms);
 static DEVICE_ATTR_RW(nvt_standby);
 
@@ -1737,6 +1827,7 @@ static struct attribute *nvt_ts_attributes[] = {
 	&dev_attr_nvt_chip_wakeup.attr,
 	&dev_attr_nvt_touch_suppress_ms.attr,
 	&dev_attr_nvt_standby.attr,
+	&dev_attr_nvt_dump_data.attr,
 	NULL,
 };
 

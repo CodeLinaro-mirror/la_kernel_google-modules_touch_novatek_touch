@@ -122,7 +122,7 @@ int32_t Check_FW_Ver(void)
 	int32_t ret = 0;
 
 	//write i2c index to EVENT BUF ADDR
-	ret = nvt_set_page(I2C_BLDR_Address, ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_FWINFO);
+	ret = nvt_set_page(I2C_BLDR_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR | EVENT_MAP_FWINFO);
 	if (ret < 0) {
 		NVT_ERR("i2c write error!(%d)\n", ret);
 		return ret;

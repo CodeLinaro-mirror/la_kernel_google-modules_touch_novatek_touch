@@ -226,7 +226,7 @@ void nvt_change_mode(uint8_t mode)
 	uint8_t buf[4] = {0};
 
 	//---set xdata index to EVENT BUF ADDR---
-	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HOST_CMD);
+	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR | EVENT_MAP_HOST_CMD);
 
 	//---set mode---
 	buf[0] = EVENT_MAP_HOST_CMD;
@@ -359,7 +359,8 @@ int32_t nvt_clear_fw_status(void)
 
 	for (i = 0; i < retry; i++) {
 		//---set xdata index to EVENT BUF ADDR---
-		nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE);
+		nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR |
+						     EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE);
 
 		//---clear fw status---
 		buf[0] = EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE;
@@ -402,7 +403,8 @@ int32_t nvt_check_fw_status(void)
 
 	for (i = 0; i < retry; i++) {
 		//---set xdata index to EVENT BUF ADDR---
-		nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE);
+		nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR |
+						     EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE);
 
 		//---read fw status---
 		buf[0] = EVENT_MAP_HANDSHAKING_or_SUB_CMD_BYTE;
@@ -492,7 +494,7 @@ int32_t nvt_get_fw_info(void)
 
 info_retry:
 	//---set xdata index to EVENT BUF ADDR---
-	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_ADDR | EVENT_MAP_FWINFO);
+	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR | EVENT_MAP_FWINFO);
 
 	//---read fw info---
 	buf[0] = EVENT_MAP_FWINFO;
