@@ -48,7 +48,7 @@ extern void nvt_mp_proc_deinit(void);
 #endif
 
 struct nvt_ts_data *ts;
-
+struct nvt_ts_input_event touch_event_list_head;
 #if BOOT_UPDATE_FIRMWARE
 static struct workqueue_struct *nvt_fwu_wq;
 extern void Boot_Update_Firmware(struct work_struct *work);
@@ -106,7 +106,7 @@ const uint16_t gesture_key_array[] = {
 
 static uint8_t bTouchIsAwake = 0;
 static uint8_t chip_id[8] = {0};
-
+static bool bQueueTouchEvents;
 /*******************************************************
 Description:
 	Novatek touchscreen irq enable/disable function.
@@ -133,7 +133,32 @@ static void nvt_irq_enable(bool enable)
 	desc = irq_to_desc(ts->client->irq);
 	NVT_LOG("enable=%d, desc->depth=%d\n", enable, desc->depth);
 }
+static void nvt_ts_release_queued_input_event(void)
+{
+	struct nvt_ts_input_event *event;
+	struct nvt_ts_input_event *next_event;
 
+	mutex_lock(&ts->lock);
+	if (bQueueTouchEvents == 1) {
+		NVT_LOG("releasing queued input events\n");
+		list_for_each_entry_safe(event, next_event, &touch_event_list_head.list, list) {
+			if (event->type == EV_SYNC_FRAME)
+				input_mt_sync_frame(ts->input_dev);
+			else if (event->type == EV_TIMESTAMP)
+				input_set_timestamp(ts->input_dev, event->timestamp);
+			else if (event->type == EV_SLOT_STATE)
+				input_mt_report_slot_state(ts->input_dev, event->code,
+							   event->value);
+			else
+				input_event(ts->input_dev, event->type, event->code, event->value);
+
+			list_del(&event->list);
+			kfree(event);
+		}
+		bQueueTouchEvents = 0;
+	}
+	mutex_unlock(&ts->lock);
+}
 /*******************************************************
 Description:
 	Novatek touchscreen i2c read function.
@@ -1137,6 +1162,17 @@ static irqreturn_t nvt_ts_irq_func(int irq, void *data)
 	return ret;
 }
 
+static void queue_input_event(uint16_t type, uint16_t code, int32_t value, ktime_t timestamp)
+{
+	struct nvt_ts_input_event *input_report_event =
+		kmalloc(sizeof(struct nvt_ts_input_event), GFP_KERNEL);
+	input_report_event->type = type;
+	input_report_event->code = code;
+	input_report_event->value = value;
+	input_report_event->timestamp = timestamp;
+	list_add_tail(&input_report_event->list, &touch_event_list_head.list);
+}
+
 #define POINT_DATA_LEN 17
 /*******************************************************
 Description:
@@ -1216,7 +1252,10 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 		goto XFER_ERROR;
 	}
 
-	input_set_timestamp(ts->input_dev, ts->timestamp);
+	if (bQueueTouchEvents)
+		queue_input_event(EV_TIMESTAMP, 0, 0, ts->timestamp);
+	else
+		input_set_timestamp(ts->input_dev, ts->timestamp);
 
 #if PALM_GESTURE
 	input_id = (uint8_t)(point_data[1] >> 3);
@@ -1240,6 +1279,11 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			 * active mode due to external display mode change.
 			 */
 			NVT_LOG("Resuming due to active touch\n");
+			if (bTouchIsAwake == 0) {
+				NVT_LOG("Starting to delay reporting touch events\n");
+				bQueueTouchEvents = 1;
+				queue_input_event(EV_TIMESTAMP, 0, 0, ts->timestamp);
+			}
 			nvt_ts_display_resume_locked(&ts->client->dev);
 			keycode = gesture_key_array[3];
 			nvt_send_key(ts->input_dev, keycode);
@@ -1284,26 +1328,33 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			if (input_p == 0)
 				input_p = 1;
 
-#if MT_PROTOCOL_B
 			press_id[input_id - 1] = 1;
-			input_mt_slot(ts->input_dev, input_id - 1);
-			input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, true);
-#else /* MT_PROTOCOL_B */
-			input_report_abs(ts->input_dev, ABS_MT_TRACKING_ID, input_id - 1);
-			input_report_key(ts->input_dev, BTN_TOUCH, 1);
-#endif /* MT_PROTOCOL_B */
-
-			input_report_abs(ts->input_dev, ABS_MT_POSITION_X, input_x);
-			input_report_abs(ts->input_dev, ABS_MT_POSITION_Y, input_y);
-			input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, input_w);
-			input_report_abs(ts->input_dev, ABS_MT_PRESSURE, input_p);
-
+			if (bQueueTouchEvents) {
+				queue_input_event(EV_ABS, ABS_MT_SLOT, input_id - 1, 0);
+				queue_input_event(EV_SLOT_STATE, MT_TOOL_FINGER, true, 0);
+				queue_input_event(EV_ABS, ABS_MT_POSITION_X, input_x, 0);
+				queue_input_event(EV_ABS, ABS_MT_POSITION_Y, input_y, 0);
+				queue_input_event(EV_ABS, ABS_MT_TOUCH_MAJOR, input_w, 0);
+				queue_input_event(EV_ABS, ABS_MT_PRESSURE, input_p, 0);
+				queue_input_event(EV_SYNC_FRAME, 0, 0, 0);
+			} else {
 #if MT_PROTOCOL_B
-			input_mt_sync_frame(ts->input_dev);
+				input_mt_slot(ts->input_dev, input_id - 1);
+				input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, true);
 #else /* MT_PROTOCOL_B */
-			input_mt_sync(ts->input_dev);
+				input_report_abs(ts->input_dev, ABS_MT_TRACKING_ID, input_id - 1);
+				input_report_key(ts->input_dev, BTN_TOUCH, 1);
 #endif /* MT_PROTOCOL_B */
-
+				input_report_abs(ts->input_dev, ABS_MT_POSITION_X, input_x);
+				input_report_abs(ts->input_dev, ABS_MT_POSITION_Y, input_y);
+				input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, input_w);
+				input_report_abs(ts->input_dev, ABS_MT_PRESSURE, input_p);
+#if MT_PROTOCOL_B
+				input_mt_sync_frame(ts->input_dev);
+#else /* MT_PROTOCOL_B */
+				input_mt_sync(ts->input_dev);
+#endif /* MT_PROTOCOL_B */
+			}
 			finger_cnt++;
 		}
 	}
@@ -1311,14 +1362,24 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #if MT_PROTOCOL_B
 	for (i = 0; i < ts->max_touch_num; i++) {
 		if (press_id[i] != 1) {
-			input_mt_slot(ts->input_dev, i);
-			input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
-			input_report_abs(ts->input_dev, ABS_MT_PRESSURE, 0);
-			input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, false);
+			if (bQueueTouchEvents) {
+				queue_input_event(EV_ABS, ABS_MT_SLOT, i, 0);
+				queue_input_event(EV_ABS, ABS_MT_TOUCH_MAJOR, 0, 0);
+				queue_input_event(EV_ABS, ABS_MT_PRESSURE, 0, 0);
+				queue_input_event(EV_SLOT_STATE, MT_TOOL_FINGER, false, 0);
+			} else {
+				input_mt_slot(ts->input_dev, i);
+				input_report_abs(ts->input_dev, ABS_MT_TOUCH_MAJOR, 0);
+				input_report_abs(ts->input_dev, ABS_MT_PRESSURE, 0);
+				input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, false);
+			}
 		}
 	}
+	if (bQueueTouchEvents)
+		queue_input_event(EV_SYNC_FRAME, 0, 0, ts->timestamp);
+	else
+		input_mt_sync_frame(ts->input_dev);
 
-	input_mt_sync_frame(ts->input_dev);
 #else /* MT_PROTOCOL_B */
 	input_report_key(ts->input_dev, BTN_TOUCH, (finger_cnt > 0));
 	if (finger_cnt == 0) {
@@ -1342,7 +1403,10 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	}
 #endif
 
-	input_sync(ts->input_dev);
+	if (bQueueTouchEvents)
+		queue_input_event(EV_SYN, SYN_REPORT, 0, 0);
+	else
+		input_sync(ts->input_dev);
 
 XFER_ERROR:
 
@@ -1633,7 +1697,8 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 #else
 	ts->standby = false;
 #endif
-
+	bQueueTouchEvents = 0;
+	INIT_LIST_HEAD(&touch_event_list_head.list);
 	ts->xbuf = (uint8_t *)kzalloc(NVT_XBUF_LEN, GFP_KERNEL);
 	if (ts->xbuf == NULL) {
 		NVT_ERR("kzalloc for xbuf failed!\n");
@@ -2395,6 +2460,7 @@ static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
 		case DRM_PANEL_EVENT_UNBLANK:
 			if (notification->notif_data.early_trigger) {
 				NVT_LOG("resume notification pre commit\n");
+				nvt_ts_release_queued_input_event();
 			} else {
 				NVT_LOG("resume notification post commit\n");
 				nvt_ts_display_resume(&ts->client->dev);
