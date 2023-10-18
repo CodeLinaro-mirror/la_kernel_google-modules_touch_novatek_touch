@@ -189,6 +189,20 @@ struct nvt_ts_data {
 	bool gesture_by_default;
 };
 
+struct nvt_ts_input_event {
+	uint16_t type;
+	uint16_t code;
+	int32_t value;
+	ktime_t timestamp;
+	struct list_head list;
+};
+
+enum INPUT_EVENT_TYPE {
+	EV_TIMESTAMP = 0x18,
+	EV_SLOT_STATE = 0x19,
+	EV_SYNC_FRAME = 0x1a,
+};
+
 #if NVT_TOUCH_PROC
 struct nvt_flash_data{
 	rwlock_t lock;
