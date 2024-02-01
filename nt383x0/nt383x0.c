@@ -2159,7 +2159,7 @@ Description:
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_display_idle()
+static int32_t nvt_ts_display_idle(void)
 {
 	mutex_lock(&ts->lock);
 
