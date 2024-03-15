@@ -69,7 +69,6 @@ extern void nvt_change_mode(uint8_t mode);
 extern uint8_t nvt_get_fw_pipe(void);
 extern void nvt_read_mdata(uint32_t xdata_addr, uint32_t xdata_btn_addr);
 extern void nvt_get_mdata(int32_t *buf, uint8_t *m_x_num, uint8_t *m_y_num);
-int32_t nvt_mp_parse_dt(struct device_node *root, const char *node_compatible);
 
 /*******************************************************
 Description:
@@ -1270,9 +1269,6 @@ return:
 *******************************************************/
 static int32_t nvt_selftest_open(struct inode *inode, struct file *file)
 {
-	struct device_node *np = ts->client->dev.of_node;
-	unsigned char mpcriteria[32] = {0};	//novatek-mp-criteria-default
-
 	TestResult_Short = 0;
 	TestResult_Open = 0;
 	TestResult_FW_Rawdata = 0;
@@ -1298,29 +1294,6 @@ static int32_t nvt_selftest_open(struct inode *inode, struct file *file)
 	}
 
 	fw_ver = ts->fw_ver;
-
-	/* Parsing criteria from dts */
-	if(of_property_read_bool(np, "novatek,mp-support-dt")) {
-		/*
-		 * Parsing Criteria by Novatek PID
-		 * The string rule is "novatek-mp-criteria-<nvt_pid>"
-		 * nvt_pid is 2 bytes (show hex).
-		 *
-		 * Ex. nvt_pid = 500A
-		 *     mpcriteria = "novatek-mp-criteria-500A"
-		 */
-		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
-
-		if (nvt_mp_parse_dt(np, mpcriteria)) {
-			mutex_unlock(&ts->lock);
-			NVT_ERR("mp parse device tree failed!\n");
-			return -EINVAL;
-		}
-	} else {
-		NVT_LOG("Not found novatek,mp-support-dt, use default setting\n");
-		//---Print Test Criteria---
-		nvt_print_criteria();
-	}
 
 	if (nvt_check_fw_reset_state(RESET_STATE_REK)) {
 		mutex_unlock(&ts->lock);
@@ -1556,24 +1529,41 @@ Description:
 return:
 	n.a.
 *******************************************************/
-int32_t nvt_mp_parse_dt(struct device_node *root, const char *node_compatible)
+int32_t nvt_mp_parse_dt(void)
 {
-	struct device_node *np = root;
+	struct device_node *np = ts->client->dev.of_node;
 	struct device_node *child = NULL;
+	unsigned char mpcriteria[32] = { 0 }; //novatek-mp-criteria-default
 
-	NVT_LOG("Parse mp criteria for node %s\n", node_compatible);
+	/* Parsing criteria from dts */
+	if (of_property_read_bool(np, "novatek,mp-support-dt")) {
+		/*
+		 * Parsing Criteria by Novatek PID
+		 * The string rule is "novatek-mp-criteria-<nvt_pid>"
+		 * nvt_pid is 2 bytes (show hex).
+		 *
+		 * Ex. nvt_pid = 500A
+		 *     mpcriteria = "novatek-mp-criteria-500A"
+		 */
+		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
+	} else {
+		NVT_LOG("Not found novatek,mp-support-dt\n");
+		return -1;
+	}
+
+	NVT_LOG("Parse mp criteria for node %s\n", mpcriteria);
 
 	/* find each MP sub-nodes */
-	for_each_child_of_node(root, child) {
+	for_each_child_of_node(np, child) {
 		/* find the specified node */
-		if (of_device_is_compatible(child, node_compatible)) {
-			NVT_LOG("found child node %s\n", node_compatible);
+		if (of_device_is_compatible(child, mpcriteria)) {
+			NVT_LOG("found child node %s\n", mpcriteria);
 			np = child;
 			break;
 		}
 	}
 	if (child == NULL) {
-		NVT_ERR("Not found compatible node %s!\n", node_compatible);
+		NVT_ERR("Not found compatible node %s!\n", mpcriteria);
 		return -1;
 	}
 
@@ -1666,6 +1656,12 @@ return:
 *******************************************************/
 int32_t nvt_mp_proc_init(void)
 {
+	if (nvt_mp_parse_dt()) {
+		NVT_LOG("mp parse dt failed, use default setting\n");
+		//---Print Test Criteria---
+		nvt_print_criteria();
+	}
+
 #if NVT_TOUCH_MP_PROC_INIT
 	NVT_proc_selftest_entry = proc_create("nvt_selftest", 0444, NULL, &nvt_selftest_fops);
 	if (NVT_proc_selftest_entry == NULL) {
@@ -1927,8 +1923,6 @@ static int32_t nvt_show_selftest(char *buf, int show_test_item)
 static ssize_t nvt_shorttest_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-	struct device_node *np = ts->client->dev.of_node;
-	unsigned char mpcriteria[32] = {0};	//novatek-mp-criteria-default
 	int32_t ret = 0;
 
 	TestResult_Short = 0;
@@ -1956,29 +1950,6 @@ static ssize_t nvt_shorttest_show(struct device *dev,
 	}
 
 	fw_ver = ts->fw_ver;
-
-	/* Parsing criteria from dts */
-	if(of_property_read_bool(np, "novatek,mp-support-dt")) {
-		/*
-		 * Parsing Criteria by Novatek PID
-		 * The string rule is "novatek-mp-criteria-<nvt_pid>"
-		 * nvt_pid is 2 bytes (show hex).
-		 *
-		 * Ex. nvt_pid = 500A
-		 *     mpcriteria = "novatek-mp-criteria-500A"
-		 */
-		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
-
-		if (nvt_mp_parse_dt(np, mpcriteria)) {
-			mutex_unlock(&ts->lock);
-			NVT_ERR("mp parse device tree failed!\n");
-			return -EINVAL;
-		}
-	} else {
-		NVT_LOG("Not found novatek,mp-support-dt, use default setting\n");
-		//---Print Test Criteria---
-		nvt_print_criteria();
-	}
 
 	if (nvt_check_fw_reset_state(RESET_STATE_REK)) {
 		mutex_unlock(&ts->lock);
@@ -2027,8 +1998,6 @@ static ssize_t nvt_shorttest_show(struct device *dev,
 static ssize_t nvt_opentest_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-	struct device_node *np = ts->client->dev.of_node;
-	unsigned char mpcriteria[32] = {0};	//novatek-mp-criteria-default
 	int32_t ret = 0;
 
 	TestResult_Short = 0;
@@ -2056,29 +2025,6 @@ static ssize_t nvt_opentest_show(struct device *dev,
 	}
 
 	fw_ver = ts->fw_ver;
-
-	/* Parsing criteria from dts */
-	if(of_property_read_bool(np, "novatek,mp-support-dt")) {
-		/*
-		 * Parsing Criteria by Novatek PID
-		 * The string rule is "novatek-mp-criteria-<nvt_pid>"
-		 * nvt_pid is 2 bytes (show hex).
-		 *
-		 * Ex. nvt_pid = 500A
-		 *     mpcriteria = "novatek-mp-criteria-500A"
-		 */
-		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
-
-		if (nvt_mp_parse_dt(np, mpcriteria)) {
-			mutex_unlock(&ts->lock);
-			NVT_ERR("mp parse device tree failed!\n");
-			return -EINVAL;
-		}
-	} else {
-		NVT_LOG("Not found novatek,mp-support-dt, use default setting\n");
-		//---Print Test Criteria---
-		nvt_print_criteria();
-	}
 
 	if (nvt_check_fw_reset_state(RESET_STATE_REK)) {
 		mutex_unlock(&ts->lock);
@@ -2126,8 +2072,6 @@ static ssize_t nvt_opentest_show(struct device *dev,
 static ssize_t nvt_noisetest_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-	struct device_node *np = ts->client->dev.of_node;
-	unsigned char mpcriteria[32] = {0};	//novatek-mp-criteria-default
 	int32_t ret = 0;
 
 	TestResult_Short = 0;
@@ -2155,29 +2099,6 @@ static ssize_t nvt_noisetest_show(struct device *dev,
 	}
 
 	fw_ver = ts->fw_ver;
-
-	/* Parsing criteria from dts */
-	if(of_property_read_bool(np, "novatek,mp-support-dt")) {
-		/*
-		 * Parsing Criteria by Novatek PID
-		 * The string rule is "novatek-mp-criteria-<nvt_pid>"
-		 * nvt_pid is 2 bytes (show hex).
-		 *
-		 * Ex. nvt_pid = 500A
-		 *     mpcriteria = "novatek-mp-criteria-500A"
-		 */
-		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
-
-		if (nvt_mp_parse_dt(np, mpcriteria)) {
-			mutex_unlock(&ts->lock);
-			NVT_ERR("mp parse device tree failed!\n");
-			return -EINVAL;
-		}
-	} else {
-		NVT_LOG("Not found novatek,mp-support-dt, use default setting\n");
-		//---Print Test Criteria---
-		nvt_print_criteria();
-	}
 
 	if (nvt_check_fw_reset_state(RESET_STATE_REK)) {
 		mutex_unlock(&ts->lock);
@@ -2235,8 +2156,6 @@ static ssize_t nvt_noisetest_show(struct device *dev,
 static ssize_t nvt_selftest_show(struct device *dev,
 		struct device_attribute *attr, char *buf)
 {
-	struct device_node *np = ts->client->dev.of_node;
-	unsigned char mpcriteria[32] = {0};	//novatek-mp-criteria-default
 	int32_t ret = 0;
 
 	TestResult_Short = 0;
@@ -2264,29 +2183,6 @@ static ssize_t nvt_selftest_show(struct device *dev,
 	}
 
 	fw_ver = ts->fw_ver;
-
-	/* Parsing criteria from dts */
-	if(of_property_read_bool(np, "novatek,mp-support-dt")) {
-		/*
-		 * Parsing Criteria by Novatek PID
-		 * The string rule is "novatek-mp-criteria-<nvt_pid>"
-		 * nvt_pid is 2 bytes (show hex).
-		 *
-		 * Ex. nvt_pid = 500A
-		 *     mpcriteria = "novatek-mp-criteria-500A"
-		 */
-		snprintf(mpcriteria, sizeof(mpcriteria), "novatek-mp-criteria-%04X", ts->nvt_pid);
-
-		if (nvt_mp_parse_dt(np, mpcriteria)) {
-			mutex_unlock(&ts->lock);
-			NVT_ERR("mp parse device tree failed!\n");
-			return -EINVAL;
-		}
-	} else {
-		NVT_LOG("Not found novatek,mp-support-dt, use default setting\n");
-		//---Print Test Criteria---
-		nvt_print_criteria();
-	}
 
 	if (nvt_check_fw_reset_state(RESET_STATE_REK)) {
 		mutex_unlock(&ts->lock);
