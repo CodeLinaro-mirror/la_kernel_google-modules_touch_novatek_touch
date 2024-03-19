@@ -37,9 +37,6 @@
 
 #define BUS_TRANSFER_LENGTH  64
 
-#define XDATA_SECTOR_SIZE   256
-#define NVT_DUMP_BUFFER_SIZE 2048
-
 static uint8_t xdata_tmp[2048] = {0};
 static int32_t xdata[2048] = {0};
 static uint8_t chip_id[8] = {0};
@@ -1726,35 +1723,35 @@ ssize_t nvt_dump_diff(char *buf, uint32_t max_size)
 
 ssize_t nvt_customized_dump(char *log, uint32_t max_size, uint32_t start_addr, uint32_t end_addr)
 {
-	/* The first 1 byte is reserved for the i2c writing operation*/
-	uint8_t buf[NVT_DUMP_BUFFER_SIZE + 1] = { 0 };
-	uint32_t read_size = 0;
+	int32_t i = 0;
+	uint8_t buf[BUS_TRANSFER_LENGTH + 1] = { 0 };
+	int32_t data_len = 0;
+	int32_t read_cnt = 0;
 	uint32_t ret = 0;
-	int32_t i;
 
 	if (end_addr < start_addr)
 		return 0;
 
-	read_size = end_addr - start_addr + 1;
-
-	if (read_size > NVT_DUMP_BUFFER_SIZE) {
-		NVT_ERR("The read buffer size is not enough, buffer_size=%d, read_size=%d)\n",
-			NVT_DUMP_BUFFER_SIZE, read_size);
-		return 0;
-	}
-
-	nvt_set_page(I2C_FW_Address, start_addr);
-	buf[0] = start_addr & 0xFF;
-
-	if (CTP_I2C_READ(ts->client, I2C_FW_Address, buf, read_size + 1) < 0) {
-		NVT_ERR("CTP_I2C_READ failed.(%d)\n", ret);
-		return 0;
-	}
+	data_len = end_addr - start_addr + 1;
 	ret += scnprintf(log + ret, max_size - ret, "Dump starting from %05X to %05X:\n",
 			 start_addr, end_addr);
-	for (i = 1; i <= read_size; i++)
-		ret += scnprintf(log + ret, max_size - ret, "%02X, ", buf[i]);
+
+	while (data_len > 0) {
+		read_cnt = min(data_len, BUS_TRANSFER_LENGTH);
+		nvt_set_page(I2C_FW_Address, start_addr);
+		buf[0] = (start_addr & 0xFF);
+		if (CTP_I2C_READ(ts->client, I2C_FW_Address, buf, read_cnt + 1) < 0) {
+			NVT_ERR("CTP_I2C_READ failed.(%d)\n", ret);
+			return 0;
+		}
+		for (i = 0; i < read_cnt; i++)
+			ret += scnprintf(log + ret, max_size - ret, "%02X, ", buf[i]);
+
+		start_addr += read_cnt;
+		data_len -= read_cnt;
+	}
 	ret += scnprintf(log + ret, max_size - ret, "\n");
+
 	return ret;
 }
 
