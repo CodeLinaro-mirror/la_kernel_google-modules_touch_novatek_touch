@@ -1129,11 +1129,21 @@ static void report_touch_stats(void)
 	local = ts->stats;
 	ts->stats.event_count = 0;
 	ts->stats.ignore_count = 0;
+	ts->stats.fw_i2c_error_count = 0;
+	ts->stats.fw_recovery_error_count = 0;
+	ts->stats.suppress_count = 0;
+	ts->stats.palm_count = 0;
+	ts->stats.event_reported_count = 0;
+	ts->stats.wakeup_gesture_count = 0;
 	spin_unlock_irqrestore(&ts->stats_lock, flags);
 
 	if (local.event_count || local.ignore_count) {
-		NVT_LOG("%u + %u touch events in %u ms (last was %u ms ago)\n", //
-			local.event_count, local.ignore_count,
+		NVT_LOG("%u events (= %u fw_i2c_error + %u fw_recovery_error + %u suppress + "
+			"%u palm + %u reported_events + %u wakeup_gesture) + "
+			"%u ignored events in %u ms (last was %u ms ago)\n",
+			local.event_count, local.fw_i2c_error_count, local.fw_recovery_error_count,
+			local.suppress_count, local.palm_count, local.event_reported_count,
+			local.wakeup_gesture_count, local.ignore_count,
 			jiffies_to_msecs((long)local.last - (long)local.first),
 			jiffies_to_msecs((long)jiffies - (long)local.last));
 	}
@@ -1226,15 +1236,16 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	ret = CTP_I2C_READ(ts->client, I2C_FW_Address, point_data, POINT_DATA_LEN + 1);
 	if (ret < 0) {
 		NVT_ERR("CTP_I2C_READ failed.(%d)\n", ret);
-		goto XFER_ERROR;
+		++ts->stats.fw_i2c_error_count;
+		goto OUT;
 	}
 
 	if (time_is_after_jiffies64((u64)atomic64_read(&ts->touch_inactive_time))) {
 		if (atomic_xchg(&ts->log_skipped_touch, false))
 			NVT_LOG("Touch events are discarded from suppress\n");
 
-		mutex_unlock(&ts->lock);
-		return IRQ_HANDLED;
+		++ts->stats.suppress_count;
+		goto OUT;
 	}
 
 #if defined(NVT_TOUCH_DEBUG_I2C_BUFFER)
@@ -1251,7 +1262,8 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #if NVT_TOUCH_ESD_PROTECT
 		nvt_esd_check_enable(true);
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
-		goto XFER_ERROR;
+		++ts->stats.fw_recovery_error_count;
+		goto OUT;
 	}
 
 	if (bQueueTouchEvents)
@@ -1268,8 +1280,8 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 				nvt_send_key(ts->input_dev, KEY_SLEEP);
 			nvt_mcu_send_key(KEY_SLEEP);
 		}
-		mutex_unlock(&ts->lock);
-		return IRQ_HANDLED;
+		++ts->stats.palm_count;
+		goto OUT;
 	}
 #endif
 
@@ -1291,14 +1303,16 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			nvt_send_key(ts->input_dev, keycode);
 		}
 		else {
+			++ts->stats.wakeup_gesture_count;
 			nvt_ts_wakeup_gesture_report(input_id, point_data);
-			mutex_unlock(&ts->lock);
-			return IRQ_HANDLED;
+			goto OUT;
 		}
 	}
 #endif
 
 	finger_cnt = 0;
+
+	++ts->stats.event_reported_count;
 
 	for (i = 0; i < ts->max_touch_num; i++) {
 		position = 1 + 6 * i;
@@ -1410,8 +1424,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	else
 		input_sync(ts->input_dev);
 
-XFER_ERROR:
-
+OUT:
 	mutex_unlock(&ts->lock);
 
 	return IRQ_HANDLED;

@@ -136,6 +136,12 @@ struct nvt_ts_touch_stats {
 	unsigned long first; // Time of first touch in jiffies
 	unsigned long last; // Time of last touch in jiffies
 	uint32_t event_count; // Number of events in cluster
+	uint32_t fw_i2c_error_count; // Number of fw I2C error events
+	uint32_t fw_recovery_error_count; // Number of fw recovery error events
+	uint32_t suppress_count; // Number of suppressed events
+	uint32_t palm_count; // Number of palm events
+	uint32_t wakeup_gesture_count; // Number of wakeup gesture events
+	uint32_t event_reported_count; // Number of events reported to evdev
 	uint32_t ignore_count; // Number of INTs ignored
 };
 
