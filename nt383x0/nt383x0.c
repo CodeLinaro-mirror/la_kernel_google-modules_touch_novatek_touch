@@ -77,6 +77,9 @@ static void nvt_ts_late_resume(struct early_suspend *h);
 
 static int32_t nvt_ts_display_resume_locked(struct device *dev);
 
+static int nvt_init_debugfs(void);
+static void nvt_deinit_debugfs(void);
+
 #if TOUCH_KEY_NUM > 0
 const uint16_t touch_key_array[TOUCH_KEY_NUM] = {
 	KEY_BACK,
@@ -1995,6 +1998,8 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 		}
 	}
 
+	nvt_init_debugfs();
+
 	NVT_LOG("end\n");
 
 	return 0;
@@ -2102,6 +2107,8 @@ return:
 static int32_t nvt_ts_remove(struct i2c_client *client)
 {
 	NVT_LOG("Removing driver...\n");
+
+	nvt_deinit_debugfs();
 
 #if defined(CONFIG_DRM_PANEL)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
@@ -2685,6 +2692,286 @@ module_exit(nvt_driver_exit);
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0)
 MODULE_IMPORT_NS(VFS_internal_I_am_really_a_filesystem_and_am_NOT_a_driver);
 #endif
+
+#if IS_ENABLED(CONFIG_DEBUG_FS)
+static ssize_t debugfs_i2c_write_cmd_w(struct file *file, const char __user *p, size_t count,
+				       loff_t *ppos)
+{
+	char *input, *input_tmp, *token;
+	uint8_t buf[DEBUGFS_CMD_PAYLOAD_SIZE] = { 0 };
+	size_t buf_len = 0;
+	ssize_t ret = 0;
+	int addr32 = 0, payload32 = 0;
+	uint16_t addr;
+
+	if (*ppos) {
+		NVT_ERR("invalid argument\n");
+		return -EINVAL;
+	}
+
+	input = kzalloc(count + 1, GFP_KERNEL);
+	if (!input) {
+		NVT_ERR("allocate memory failed\n");
+		return -ENOMEM;
+	}
+
+	if (copy_from_user(input, p, count)) {
+		NVT_ERR("copy from user failed\n");
+		ret = -EFAULT;
+		goto END;
+	}
+	input[count] = '\0';
+
+	NVT_LOG("Command requested for write to touch device: %s\n", input);
+	input_tmp = input;
+
+	token = strsep(&input_tmp, DEBUGFS_CMD_DELIM);
+	if (!token) {
+		NVT_ERR("invalid input data format\n");
+		ret = -EINVAL;
+		goto END;
+	}
+
+	ret = kstrtoint(token, 0, &addr32);
+	if (ret) {
+		NVT_ERR("input buffer conversion failed\n");
+		goto END;
+	}
+	addr = (uint16_t)(addr32 & 0xff);
+
+	token = strsep(&input_tmp, DEBUGFS_CMD_DELIM);
+	while (token) {
+		ret = kstrtoint(token, 0, &payload32);
+		if (ret) {
+			NVT_ERR("input buffer conversion failed\n");
+			goto END;
+		}
+
+		buf[buf_len++] = (payload32 & 0xff);
+		if (buf_len >= DEBUGFS_CMD_PAYLOAD_SIZE) {
+			NVT_ERR("buffer size exceeding the limit\n");
+			ret = -EFAULT;
+			goto END;
+		}
+		token = strsep(&input_tmp, DEBUGFS_CMD_DELIM);
+	}
+
+	if (!buf_len) {
+		NVT_ERR("parse write data failed\n");
+		ret = -EFAULT;
+		goto END;
+	}
+
+	NVT_LOG("Command requested for transfer to address: 0x%x\n", addr);
+
+	ret = CTP_I2C_WRITE(ts->client, addr, buf, buf_len);
+	if (ret == 1)
+		ret = count;
+	else
+		NVT_ERR("i2c write failed\n");
+
+END:
+	kfree(input);
+	return ret;
+}
+
+static const struct file_operations debugfs_i2c_write_cmd_fops = {
+	.open = simple_open,
+	.write = debugfs_i2c_write_cmd_w,
+};
+
+static ssize_t debugfs_i2c_read_cmd_r(struct file *file, char __user *buf, size_t count,
+				      loff_t *ppos)
+{
+	char *output = NULL;
+	char *output_tmp = NULL;
+	int i = 0, n = 0, left_size = 0;
+	uint8_t *rd_buf = NULL;
+	int32_t rd_len;
+	uint16_t addr;
+	uint8_t reg_addr;
+	ssize_t ret = 0;
+
+	if (*ppos)
+		return 0;
+
+	mutex_lock(&ts->debugfs_lock);
+	rd_len = ts->debugfs_rd_len;
+	addr = ts->debugfs_rd_addr;
+	reg_addr = ts->debugfs_rd_reg;
+	mutex_unlock(&ts->debugfs_lock);
+
+	if (rd_len <= 0) {
+		NVT_ERR("no valid read command\n");
+		return -EINVAL;
+	}
+
+	rd_buf = kzalloc(rd_len + 1, GFP_KERNEL);
+	if (!rd_buf) {
+		NVT_ERR("allocate read buffer failed\n");
+		return -ENOMEM;
+	}
+
+	rd_buf[0] = reg_addr;
+	ret = CTP_I2C_READ(ts->client, addr, rd_buf, rd_len + 1);
+	if (ret < 0) {
+		NVT_ERR("i2c read failed\n");
+		goto ERR_FREE_READBUF;
+	}
+
+	left_size = (rd_len / 10 + rd_len + 1) * 5;
+	output = kzalloc(left_size, GFP_KERNEL);
+	if (!output) {
+		NVT_ERR("allocate output memory failed\n");
+		ret = -ENOMEM;
+		goto ERR_FREE_READBUF;
+	}
+	output_tmp = output;
+
+	for (i = 1; i <= rd_len; i++) {
+		if (i % 10 == 1) {
+			n = scnprintf(output_tmp, left_size, "%2d0: ", i / 10);
+			if (!n)
+				break;
+			output_tmp += n;
+			left_size -= n;
+		}
+
+		n = scnprintf(output_tmp, left_size, "0x%02X ", rd_buf[i]);
+		if (!n)
+			break;
+		output_tmp += n;
+		left_size -= n;
+
+		if (i % 10 == 0)
+			*(output_tmp - 1) = '\n';
+	}
+	*(output_tmp - 1) = '\n';
+
+	ret = strlen(output);
+	if (ret <= 0) {
+		NVT_ERR("scnprintf failed, err: %d\n", ret);
+		ret = -EFAULT;
+		goto ERR_FREE_OUTPUT;
+	}
+
+	if (copy_to_user(buf, output, ret)) {
+		NVT_ERR("copy to user buffer failed\n");
+		ret = -EFAULT;
+		goto ERR_FREE_OUTPUT;
+	}
+
+	*ppos += ret;
+
+ERR_FREE_OUTPUT:
+	kfree(output);
+
+ERR_FREE_READBUF:
+	kfree(rd_buf);
+	return ret;
+}
+
+static ssize_t debugfs_i2c_read_cmd_w(struct file *file, const char __user *p, size_t count,
+				      loff_t *ppos)
+{
+	char *input;
+	ssize_t ret = 0;
+	uint16_t addr;
+	uint8_t reg_addr;
+	int32_t rd_size;
+
+	input = kzalloc(count + 1, GFP_KERNEL);
+	if (!input) {
+		NVT_ERR("allocate memory failed\n");
+		return -ENOMEM;
+	}
+
+	if (copy_from_user(input, p, count)) {
+		NVT_ERR("copy from user failed\n");
+		ret = -EFAULT;
+		goto END;
+	}
+	input[count] = '\0';
+
+	NVT_LOG("Command requested for read from touch device: %s\n", input);
+
+	ret = sscanf(input, "%hx %hhx %d", &addr, &reg_addr, &rd_size);
+	if (ret != 3) {
+		NVT_ERR("invalid input data format\n");
+		ret = -EINVAL;
+		goto END;
+	}
+
+	if (rd_size <= 0 || rd_size > DEBUGFS_CMD_RECEIVE_SIZE) {
+		ret = -EFAULT;
+		NVT_ERR("invalid read length\n");
+		goto END;
+	}
+
+	mutex_lock(&ts->debugfs_lock);
+	if (ret < 0) {
+		ret = -EINVAL;
+
+		ts->debugfs_rd_len = 0;
+	} else {
+		ret = count;
+
+		ts->debugfs_rd_len = rd_size;
+		ts->debugfs_rd_addr = addr;
+		ts->debugfs_rd_reg = reg_addr;
+	}
+	mutex_unlock(&ts->debugfs_lock);
+
+END:
+	kfree(input);
+	return ret;
+}
+
+static const struct file_operations debugfs_i2c_read_cmd_fops = {
+	.open = simple_open,
+	.read = debugfs_i2c_read_cmd_r,
+	.write = debugfs_i2c_read_cmd_w,
+};
+
+int nvt_init_debugfs(void)
+{
+	ts->debugfs_root = debugfs_create_dir(NVT_I2C_NAME, NULL);
+	if (!ts->debugfs_root) {
+		NVT_ERR("failed to create debugfs dir\n");
+		return -ENOMEM;
+	}
+
+	if (!debugfs_create_file("i2c_write_cmd", 0600, ts->debugfs_root, NULL,
+				 &debugfs_i2c_write_cmd_fops)) {
+		NVT_ERR("failed to create i2c_write_cmd\n");
+		return -ENOMEM;
+	}
+
+	if (!debugfs_create_file("i2c_read_cmd", 0600, ts->debugfs_root, NULL,
+				 &debugfs_i2c_read_cmd_fops)) {
+		NVT_ERR("failed to create i2c_read_cmd\n");
+		return -ENOMEM;
+	}
+
+	return 0;
+}
+
+void nvt_deinit_debugfs(void)
+{
+	debugfs_remove_recursive(ts->debugfs_root);
+	ts->debugfs_root = NULL;
+}
+
+#else
+int nvt_init_debugfs(void)
+{
+	return 0;
+}
+
+void nvt_deinit_debugfs(void)
+{
+}
+#endif //IS_ENABLED(CONFIG_DEBUG_FS)
 
 MODULE_DESCRIPTION("Novatek Touchscreen Driver");
 MODULE_LICENSE("GPL");

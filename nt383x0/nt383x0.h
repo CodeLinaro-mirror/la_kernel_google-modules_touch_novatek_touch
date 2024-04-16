@@ -20,6 +20,7 @@
 #include <linux/input.h>
 #include <linux/uaccess.h>
 #include <linux/version.h>
+#include <linux/debugfs.h>
 
 #if defined(CONFIG_DRM_PANEL)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
@@ -130,6 +131,11 @@ extern const uint16_t gesture_key_array[];
 
 #define TOUCH_CLUSTER_GAP_JIFFIES msecs_to_jiffies(5000)
 
+/* debugfs */
+#define DEBUGFS_CMD_PAYLOAD_SIZE 256
+#define DEBUGFS_CMD_RECEIVE_SIZE 1024
+#define DEBUGFS_CMD_DELIM	 " "
+
 // Tracks basic information about the most recent
 // cluster of touch events
 struct nvt_ts_touch_stats {
@@ -196,6 +202,13 @@ struct nvt_ts_data {
 	const char *fw_name;
 	bool standby;
 	bool gesture_by_default;
+#if IS_ENABLED(CONFIG_DEBUG_FS)
+	struct mutex debugfs_lock;
+	struct dentry *debugfs_root;
+	uint16_t debugfs_rd_addr;
+	uint8_t debugfs_rd_reg;
+	int32_t debugfs_rd_len;
+#endif
 };
 
 struct nvt_ts_input_event {
