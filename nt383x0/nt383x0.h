@@ -88,6 +88,7 @@
 extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #endif
 #define TOUCH_FORCE_NUM 1000
+#define TOUCH_RECOVER_COOLDOWN_JIFFIES msecs_to_jiffies(60000) // 1 min
 
 /* Enable only when module have tp reset pin and connected to host */
 #define NVT_TOUCH_SUPPORT_HW_RST 0
@@ -146,6 +147,7 @@ struct nvt_ts_touch_stats {
 	uint32_t suppress_count; // Number of suppressed events
 	uint32_t palm_count; // Number of palm events
 	uint32_t wakeup_gesture_count; // Number of wakeup gesture events
+	uint32_t unknown_gesture_count; // Number of unknown gesture events
 	uint32_t event_reported_count; // Number of events reported to evdev
 	uint32_t ignore_count; // Number of INTs ignored
 };
@@ -201,6 +203,7 @@ struct nvt_ts_data {
 	const char *fw_name;
 	bool standby;
 	bool gesture_by_default;
+	atomic64_t recover_cooldown;
 #if IS_ENABLED(CONFIG_DEBUG_FS)
 	struct mutex debugfs_lock;
 	struct dentry *debugfs_root;

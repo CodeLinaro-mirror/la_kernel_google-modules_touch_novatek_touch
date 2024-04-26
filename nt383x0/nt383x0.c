@@ -626,37 +626,26 @@ Description:
 	Novatek touchscreen wake up gesture key report function.
 
 return:
-	n.a.
+	Executive outcomes. 0---succeed. negative---failed.
 *******************************************************/
-void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
+int nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 {
 	uint32_t keycode = 0;
 	uint8_t func_type = data[2];
 	uint8_t func_id = data[3];
+	int ret = 0;
 
 	/* support fw specifal data protocol */
 	if ((gesture_id == DATA_PROTOCOL) && (func_type == FUNCPAGE_GESTURE)) {
 		gesture_id = func_id;
 	} else if (gesture_id > DATA_PROTOCOL) {
 		NVT_ERR("gesture_id %d is invalid, func_type=%d, func_id=%d\n", gesture_id, func_type, func_id);
-		return;
+		return -EINVAL;
 	}
 
 	NVT_LOG("gesture_id = %d\n", gesture_id);
 
 	switch (gesture_id) {
-		case GESTURE_WORD_C:
-			NVT_LOG("Gesture : Word-C.\n");
-			keycode = gesture_key_array[0];
-			break;
-		case GESTURE_WORD_W:
-			NVT_LOG("Gesture : Word-W.\n");
-			keycode = gesture_key_array[1];
-			break;
-		case GESTURE_WORD_V:
-			NVT_LOG("Gesture : Word-V.\n");
-			keycode = gesture_key_array[2];
-			break;
 		case GESTURE_TAP_TO_WAKE: {
 			uint32_t input_x = (uint32_t)(data[4] << 4) + (uint32_t)(data[6] >> 4);
 			uint32_t input_y = (uint32_t)(data[5] << 4) + (uint32_t)(data[6] & 0x0F);
@@ -689,26 +678,6 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 			input_sync(ts->input_dev);
 			break;
 		}
-		case GESTURE_WORD_Z:
-			NVT_LOG("Gesture : Word-Z.\n");
-			keycode = gesture_key_array[4];
-			break;
-		case GESTURE_WORD_M:
-			NVT_LOG("Gesture : Word-M.\n");
-			keycode = gesture_key_array[5];
-			break;
-		case GESTURE_WORD_O:
-			NVT_LOG("Gesture : Word-O.\n");
-			keycode = gesture_key_array[6];
-			break;
-		case GESTURE_WORD_e:
-			NVT_LOG("Gesture : Word-e.\n");
-			keycode = gesture_key_array[7];
-			break;
-		case GESTURE_WORD_S:
-			NVT_LOG("Gesture : Word-S.\n");
-			keycode = gesture_key_array[8];
-			break;
 		case GESTURE_SLIDE_UP:
 			NVT_LOG("Gesture : Slide UP.\n");
 			keycode = gesture_key_array[9];
@@ -726,12 +695,16 @@ void nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 			keycode = gesture_key_array[12];
 			break;
 		default:
+			NVT_ERR("unknown gesture_id: %d\n", gesture_id);
+			ret = -EINVAL;
 			break;
 	}
 
 	if (keycode > 0) {
 		nvt_send_key(ts->input_dev, keycode);
 	}
+
+	return ret;
 }
 #endif
 
@@ -954,15 +927,16 @@ static void report_touch_stats(void)
 	ts->stats.palm_count = 0;
 	ts->stats.event_reported_count = 0;
 	ts->stats.wakeup_gesture_count = 0;
+	ts->stats.unknown_gesture_count = 0;
 	spin_unlock_irqrestore(&ts->stats_lock, flags);
 
 	if (local.event_count || local.ignore_count) {
 		NVT_LOG("%u events (= %u fw_i2c_error + %u fw_recovery_error + %u suppress + "
-			"%u palm + %u reported_events + %u wakeup_gesture) + "
+			"%u palm + %u reported_events + %u wakeup_gesture + %u unknown_gesture) + "
 			"%u ignored events in %u ms (last was %u ms ago)\n",
 			local.event_count, local.fw_i2c_error_count, local.fw_recovery_error_count,
 			local.suppress_count, local.palm_count, local.event_reported_count,
-			local.wakeup_gesture_count, local.ignore_count,
+			local.wakeup_gesture_count, local.unknown_gesture_count, local.ignore_count,
 			jiffies_to_msecs((long)local.last - (long)local.first),
 			jiffies_to_msecs((long)jiffies - (long)local.last));
 	}
@@ -1002,6 +976,31 @@ static void queue_input_event(uint16_t type, uint16_t code, int32_t value, ktime
 	input_report_event->value = value;
 	input_report_event->timestamp = timestamp;
 	list_add_tail(&input_report_event->list, &touch_event_list_head.list);
+}
+
+static void nvt_dump_i2c_point_data(uint8_t *point_data)
+{
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		NVT_LOG("%02X %02X %02X %02X %02X %02X  ",
+			point_data[1 + i * 6], point_data[2 + i * 6], point_data[3 + i * 6],
+			point_data[4 + i * 6], point_data[5 + i * 6], point_data[6 + i * 6]);
+	}
+	NVT_LOG("\n");
+}
+
+static void nvt_handle_unknown_gesture(uint8_t *point_data)
+{
+	nvt_dump_i2c_point_data(point_data);
+	++ts->stats.unknown_gesture_count;
+
+	if (time_is_before_jiffies64((u64)atomic64_read(&ts->recover_cooldown))) {
+		NVT_LOG("Trying to recover by bootloader reset...\n");
+		nvt_bootloader_reset();
+		nvt_check_fw_reset_state(RESET_STATE_REK);
+		atomic64_set(&ts->recover_cooldown, jiffies_64 + TOUCH_RECOVER_COOLDOWN_JIFFIES);
+	}
 }
 
 #define POINT_DATA_LEN 17
@@ -1069,12 +1068,7 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 
 #if defined(NVT_TOUCH_DEBUG_I2C_BUFFER)
 	//--- dump I2C buf ---
-	for (i = 0; i < 2; i++) {
-		NVT_LOG("%02X %02X %02X %02X %02X %02X  ", //
-			point_data[1 + i * 6], point_data[2 + i * 6], point_data[3 + i * 6],
-			point_data[4 + i * 6], point_data[5 + i * 6], point_data[6 + i * 6]);
-	}
-	NVT_LOG("\n");
+	nvt_dump_i2c_point_data(point_data);
 #endif
 
 	if (nvt_fw_recovery(point_data)) {
@@ -1098,8 +1092,11 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			if (!ts->idle_mode)
 				nvt_send_key(ts->input_dev, KEY_SLEEP);
 			nvt_mcu_send_key(KEY_SLEEP);
+			++ts->stats.palm_count;
+		} else {
+			NVT_ERR("unknown palm data: %hhu\n", point_data[3]);
+			nvt_handle_unknown_gesture(point_data);
 		}
-		++ts->stats.palm_count;
 		goto OUT;
 	}
 #endif
@@ -1122,8 +1119,10 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			nvt_send_key(ts->input_dev, keycode);
 		}
 		else {
-			++ts->stats.wakeup_gesture_count;
-			nvt_ts_wakeup_gesture_report(input_id, point_data);
+			if (nvt_ts_wakeup_gesture_report(input_id, point_data) == 0)
+				++ts->stats.wakeup_gesture_count;
+			else
+				nvt_handle_unknown_gesture(point_data);
 			goto OUT;
 		}
 	}

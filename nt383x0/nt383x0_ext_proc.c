@@ -1769,8 +1769,21 @@ static ssize_t nvt_dump_data_show(struct device *dev, struct device_attribute *a
 
 	count += nvt_dump_fw_info(buf + count, PAGE_SIZE - count);
 
-	if (nvt_clear_fw_status())
+	if (nvt_clear_fw_status()) {
+		NVT_ERR("clear fw status failed!\n");
 		goto dump_exit;
+	}
+
+	nvt_change_mode(TEST_MODE_2);
+
+	if (nvt_check_fw_status()) {
+		NVT_ERR("check fw status failed!\n");
+		goto dump_exit;
+	}
+
+	count += nvt_dump_baseline(buf + count, PAGE_SIZE - count);
+
+	nvt_change_mode(NORMAL_MODE);
 
 	// Collect firmware history event
 	count += nvt_customized_dump(buf + count, PAGE_SIZE - count,
