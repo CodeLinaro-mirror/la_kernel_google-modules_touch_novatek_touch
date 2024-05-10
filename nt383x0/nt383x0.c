@@ -108,7 +108,21 @@ const uint16_t gesture_key_array[] = {
 };
 #endif
 
-static uint8_t bTouchIsAwake = 0;
+static const char *nvt_ts_power_state_to_str(int32_t mode)
+{
+	static const char *display_mode_str[] = {
+		"NONE",
+		"ACTIVE",
+		"OFF",
+		"IDLE",
+	};
+
+	if (mode < TOUCHSCREEN_NONE || mode > TOUCHSCREEN_IDLE)
+		return "unknown";
+
+	return display_mode_str[mode];
+}
+
 static uint8_t chip_id[8] = {0};
 static bool bQueueTouchEvents;
 /*******************************************************
@@ -490,6 +504,26 @@ int32_t nvt_check_fw_reset_state(RST_COMPLETE_STATE check_reset_state)
 	}
 
 	return ret;
+}
+
+static int32_t nvt_clear_fw_reset_state(void)
+{
+	uint8_t buf[4] = { 0 };
+	int32_t ret = 0;
+
+	// wait to make sure touch FW can take I2C commands after the display turns into OFF
+	msleep(50);
+
+	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR | EVENT_MAP_RESET_COMPLETE);
+	buf[0] = EVENT_MAP_RESET_COMPLETE;
+	buf[1] = 0x00;
+	ret = CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
+	if (ret < 0) {
+		NVT_ERR("clear reset state failed, err: %d\n", ret);
+		return ret;
+	}
+
+	return 0;
 }
 
 int32_t nvt_chip_id_info(uint8_t proc_chip_id[])
@@ -1032,9 +1066,8 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	unsigned long current_time;
 
 #if WAKEUP_GESTURE
-	if (bTouchIsAwake == 0) {
+	if (ts->power_state == TOUCHSCREEN_OFF)
 		pm_wakeup_event(&ts->input_dev->dev, 5000);
-	}
 #endif
 
 	current_time = jiffies;
@@ -1089,8 +1122,9 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 	input_id = (uint8_t)(point_data[1] >> 3);
 	if ((input_id == DATA_PROTOCOL) && (point_data[2] == FUNCPAGE_PALM)) {
 		if (point_data[3] == 1) {
-			NVT_LOG("Palm On. idle mode %d\n", ts->idle_mode);
-			if (!ts->idle_mode)
+			NVT_LOG("Palm On. touchscreen power state is %s (%d)\n",
+				nvt_ts_power_state_to_str(ts->power_state), ts->power_state);
+			if (ts->power_state == TOUCHSCREEN_ACTIVE)
 				nvt_send_key(ts->input_dev, KEY_SLEEP);
 			nvt_mcu_send_key(KEY_SLEEP);
 			++ts->stats.palm_count;
@@ -1103,14 +1137,14 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 #endif
 
 #if WAKEUP_GESTURE
-	if ((bTouchIsAwake == 0) || (ts->idle_mode)) {
+	if (ts->power_state == TOUCHSCREEN_OFF || ts->power_state == TOUCHSCREEN_IDLE) {
 		input_id = (uint8_t)(point_data[1] >> 3);
 		if (input_id >= TOUCH_ID1 && input_id <= TOUCH_ID10) {
 			/* Touch must have automatically transitioned to
 			 * active mode due to external display mode change.
 			 */
 			NVT_LOG("Resuming due to active touch\n");
-			if (bTouchIsAwake == 0) {
+			if (ts->power_state == TOUCHSCREEN_OFF) {
 				NVT_LOG("Starting to delay reporting touch events\n");
 				bQueueTouchEvents = 1;
 				queue_input_event(EV_TIMESTAMP, 0, 0, ts->timestamp);
@@ -1253,6 +1287,28 @@ void nvt_ts_touch_suprress(unsigned int latency_jiffies)
 {
 	atomic64_set(&ts->touch_inactive_time, jiffies_64 + latency_jiffies);
 	atomic_set(&ts->log_skipped_touch, latency_jiffies > 0);
+}
+
+int32_t nvt_update_standby_mode_locked(bool on)
+{
+	NVT_LOG("update standby mode to \"%s\"\n", on ? "on" : "off");
+
+	ts->standby = on;
+	if (!ts->standby && !ts->is_powerdown) {
+		if (ts->power_state == TOUCHSCREEN_OFF) {
+			// make sure touch FW is working properly
+			nvt_clear_fw_reset_state();
+			nvt_check_fw_reset_state(RESET_STATE_NORMAL_RUN);
+		}
+
+		if (ts->power_state == TOUCHSCREEN_IDLE || ts->power_state == TOUCHSCREEN_OFF) {
+			nvt_change_mode(POWER_DOWN_MODE);
+			ts->is_powerdown = true;
+			NVT_LOG("Enter touch power down mode\n");
+		}
+	}
+
+	return 0;
 }
 
 static irqreturn_t nvt_ts_nfc_irq_handler(int irq, void *data)
@@ -1797,8 +1853,7 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	}
 #endif
 
-	bTouchIsAwake = 1;
-	ts->idle_mode = false;
+	ts->power_state = TOUCHSCREEN_ACTIVE;
 
 	//---set int-pin & request irq---
 	if (client->irq) {
@@ -2071,7 +2126,13 @@ static int32_t nvt_ts_display_idle(void)
 
 	NVT_LOG("start\n");
 
-	ts->idle_mode = true;
+	ts->power_state = TOUCHSCREEN_IDLE;
+
+	if (!ts->standby) {
+		nvt_change_mode(POWER_DOWN_MODE);
+		ts->is_powerdown = true;
+		NVT_LOG("Enter touch power down mode\n");
+	}
 
 	NVT_LOG("end\n");
 
@@ -2084,16 +2145,14 @@ static int32_t nvt_ts_display_idle(void)
 
 /*******************************************************
 Description:
-	Novatek touchscreen driver suspend function.
+	Novatek touchscreen driver early suspend function.
 
 return:
 	Executive outcomes. 0---succeed.
 *******************************************************/
-static int32_t nvt_ts_display_suspend(struct device *dev)
+static int32_t nvt_ts_display_earlysuspend(struct device *dev)
 {
-	uint8_t buf[4] = { 0 };
-
-	if (!bTouchIsAwake) {
+	if (ts->power_state == TOUCHSCREEN_OFF) {
 		NVT_LOG("Touch is already suspend\n");
 		return 0;
 	}
@@ -2112,28 +2171,15 @@ static int32_t nvt_ts_display_suspend(struct device *dev)
 
 	NVT_LOG("start\n");
 
-	bTouchIsAwake = 0;
-	ts->idle_mode = false;
-
 	if (ts->standby) {
 		if (ts->gesture_by_default) {
 			NVT_LOG("Enabled touch wakeup gesture by default, fw version:%02X\n",
 				ts->fw_ver);
 		} else {
-			//---write command to enter "wakeup gesture mode"---
-			buf[0] = EVENT_MAP_HOST_CMD;
-			buf[1] = WAKEUP_GESTURE_MODE;
-			CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
+			nvt_change_mode(WAKEUP_GESTURE_MODE);
 			NVT_LOG("Enabled touch wakeup gesture by i2c commands, fw version:%02X\n",
 				ts->fw_ver);
 		}
-	} else {
-		//---write command to enter "deep sleep mode"---
-		buf[0] = EVENT_MAP_HOST_CMD;
-		buf[1] = DEEP_SLEEP_MODE;
-		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
-
-		NVT_LOG("Enter touch deep sleep mode\n");
 	}
 
 	mutex_unlock(&ts->lock);
@@ -2141,6 +2187,44 @@ static int32_t nvt_ts_display_suspend(struct device *dev)
 	nvt_release_touches();
 
 	msleep(50);
+
+	NVT_LOG("end\n");
+
+	return 0;
+}
+
+/*******************************************************
+Description:
+	Novatek touchscreen driver suspend function.
+
+return:
+	Executive outcomes. 0---succeed.
+*******************************************************/
+static int32_t nvt_ts_display_suspend(struct device *dev)
+{
+	NVT_LOG("start\n");
+
+	mutex_lock(&ts->lock);
+
+	if (ts->power_state == TOUCHSCREEN_OFF) {
+		NVT_LOG("Touch is already suspend\n");
+		goto OUT;
+	}
+
+	if (!ts->standby) {
+		// make sure touch FW is working properly
+		nvt_clear_fw_reset_state();
+		nvt_check_fw_reset_state(RESET_STATE_NORMAL_RUN);
+
+		nvt_change_mode(POWER_DOWN_MODE);
+		ts->is_powerdown = true;
+		NVT_LOG("Enter touch power down mode\n");
+	}
+
+	ts->power_state = TOUCHSCREEN_OFF;
+
+OUT:
+	mutex_unlock(&ts->lock);
 
 	NVT_LOG("end\n");
 
@@ -2157,13 +2241,18 @@ return:
 *******************************************************/
 static int32_t nvt_ts_display_resume_locked(struct device *dev)
 {
-	ts->idle_mode = false;
-	if (bTouchIsAwake) {
-		NVT_LOG("Touch is already resume\n");
-		return 0;
-	}
-
 	NVT_LOG("start\n");
+
+	if (ts->power_state == TOUCHSCREEN_IDLE) {
+		if (ts->is_powerdown) {
+			NVT_LOG("bootloader reset to exit power down mode\n");
+			nvt_bootloader_reset();
+			nvt_check_fw_reset_state(RESET_STATE_REK);
+		}
+
+		NVT_LOG("Touch is already resume\n");
+		goto OUT;
+	}
 
 	// please make sure display reset(RESX) sequence and mipi dsi cmds sent before this
 #if NVT_TOUCH_SUPPORT_HW_RST
@@ -2188,7 +2277,9 @@ static int32_t nvt_ts_display_resume_locked(struct device *dev)
 			msecs_to_jiffies(NVT_TOUCH_ESD_CHECK_PERIOD));
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 
-	bTouchIsAwake = 1;
+OUT:
+	ts->is_powerdown = false;
+	ts->power_state = TOUCHSCREEN_ACTIVE;
 
 	NVT_LOG("end\n");
 
@@ -2254,17 +2345,16 @@ static int nvt_drm_panel_notifier_callback(struct notifier_block *self, unsigned
 		if (event == DRM_PANEL_EARLY_EVENT_BLANK) {
 			if (*blank == DRM_PANEL_BLANK_POWERDOWN) {
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				nvt_ts_display_suspend(&ts->client->dev);
-			} else if (*blank == DRM_PANEL_BLANK_LP) {
-				ts->idle_mode = true;
+				nvt_ts_display_earlysuspend(&ts->client->dev);
 			}
 		} else if (event == DRM_PANEL_EVENT_BLANK) {
 			if (*blank == DRM_PANEL_BLANK_UNBLANK) {
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				if(ts->idle_mode) {
-					ts->idle_mode = false;
-				}
 				nvt_ts_display_resume(&ts->client->dev);
+			} else if (*blank == DRM_PANEL_BLANK_LP) {
+				nvt_ts_display_idle();
+			} else if (*blank == DRM_PANEL_BLANK_POWERDOWN) {
+				nvt_ts_display_suspend(&ts->client->dev);
 			}
 		}
 	}
@@ -2307,15 +2397,20 @@ static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
 		case DRM_PANEL_EVENT_BLANK:
 			if (notification->notif_data.early_trigger) {
 				NVT_LOG("suspend notification pre commit\n");
-				nvt_ts_display_suspend(&ts->client->dev);
+				nvt_ts_display_earlysuspend(&ts->client->dev);
 			} else {
 				NVT_LOG("suspend notification post commit\n");
+				nvt_ts_display_suspend(&ts->client->dev);
 			}
 			break;
 
 		case DRM_PANEL_EVENT_BLANK_LP:
-			NVT_LOG("display idle notification\n");
-			nvt_ts_display_idle();
+			if (notification->notif_data.early_trigger) {
+				NVT_LOG("idle notification pre commit\n");
+			} else {
+				NVT_LOG("idle notification post commit\n");
+				nvt_ts_display_idle();
+			}
 			break;
 
 		case DRM_PANEL_EVENT_FPS_CHANGE:
@@ -2347,12 +2442,14 @@ static int nvt_drm_notifier_callback(struct notifier_block *self, unsigned long 
 		if (event == MSM_DRM_EARLY_EVENT_BLANK) {
 			if (*blank == MSM_DRM_BLANK_POWERDOWN) {
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-				nvt_ts_display_suspend(&ts->client->dev);
+				nvt_ts_display_earlysuspend(&ts->client->dev);
 			}
 		} else if (event == MSM_DRM_EVENT_BLANK) {
 			if (*blank == MSM_DRM_BLANK_UNBLANK) {
 				NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
 				nvt_ts_display_resume(&ts->client->dev);
+			} else if (*blank == MSM_DRM_BLANK_UNBLANK) {
+				nvt_ts_display_suspend(&ts->client->dev);
 			}
 		}
 	}
@@ -2371,19 +2468,17 @@ static int nvt_fb_notifier_callback(struct notifier_block *self, unsigned long e
 		blank = evdata->data;
 		if (*blank == FB_BLANK_POWERDOWN) {
 			NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-			nvt_ts_display_suspend(&ts->client->dev);
-		} else if (*blank == FB_BLANK_VSYNC_SUSPEND) {
-			ts->idle_mode = true;
+			nvt_ts_display_earlysuspend(&ts->client->dev);
 		}
 	} else if (evdata && evdata->data && event == FB_EVENT_BLANK) {
 		blank = evdata->data;
 		if (*blank == FB_BLANK_UNBLANK) {
 			NVT_LOG("event=%lu, *blank=%d\n", event, *blank);
-			if(ts->idle_mode) {
-				ts->idle_mode = false;
-			} else {
-				nvt_ts_display_resume(&ts->client->dev);
-			}
+			nvt_ts_display_resume(&ts->client->dev);
+		} else if (*blank == FB_BLANK_VSYNC_SUSPEND) {
+			nvt_ts_display_idle();
+		} else if (*blank == FB_BLANK_POWERDOWN) {
+			nvt_ts_display_suspend(&ts->client->dev);
 		}
 	}
 
@@ -2399,7 +2494,7 @@ return:
 *******************************************************/
 static void nvt_ts_early_suspend(struct early_suspend *h)
 {
-	nvt_ts_display_suspend(ts->client, PMSG_SUSPEND);
+	nvt_ts_display_earlysuspend(&ts->client->dev);
 }
 
 /*******************************************************
