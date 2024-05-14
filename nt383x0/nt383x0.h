@@ -94,7 +94,6 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 
 //---Customerized func.---
 #define GOOGLE_TOUCH_EXT_PROC 1
-#define NVT_TOUCH_PROC 1
 #define NVT_TOUCH_EXT_PROC 1
 #define NVT_TOUCH_EXT_PROC_INIT 0
 #define NVT_TOUCH_EXT_SYSFS 1
@@ -224,13 +223,6 @@ enum INPUT_EVENT_TYPE {
 	EV_SLOT_STATE = 0x19,
 	EV_SYNC_FRAME = 0x1a,
 };
-
-#if NVT_TOUCH_PROC
-struct nvt_flash_data{
-	rwlock_t lock;
-	struct i2c_client *client;
-};
-#endif
 
 typedef enum {
 	RESET_STATE_INIT = 0xA0,// IC reset
