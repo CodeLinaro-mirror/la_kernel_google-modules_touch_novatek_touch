@@ -2617,7 +2617,7 @@ static ssize_t debugfs_i2c_read_cmd_r(struct file *file, char __user *buf, size_
 		goto ERR_FREE_READBUF;
 	}
 
-	left_size = (rd_len / 10 + rd_len + 1) * 5;
+	left_size = (rd_len / 10 + rd_len + 1) * 5 + 1;
 	output = kzalloc(left_size, GFP_KERNEL);
 	if (!output) {
 		NVT_ERR("allocate output memory failed\n");
@@ -2646,7 +2646,7 @@ static ssize_t debugfs_i2c_read_cmd_r(struct file *file, char __user *buf, size_
 	}
 	*(output_tmp - 1) = '\n';
 
-	ret = strlen(output);
+	ret = min(strlen(output) + 1, count);
 	if (ret <= 0) {
 		NVT_ERR("scnprintf failed, err: %d\n", ret);
 		ret = -EFAULT;
