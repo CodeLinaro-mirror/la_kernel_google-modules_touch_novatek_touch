@@ -110,6 +110,7 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 /* function page definition */
 #define FUNCPAGE_GESTURE         1
 #define FUNCPAGE_PALM            4
+#define REPORT_DELAY_SYSTEM_OFF_MS 10
 
 /* first firmware version enable gesture mode by default*/
 #define DEFAULT_GESTURE_MODE_BOE_FW_VER	       0x08
@@ -211,6 +212,7 @@ struct nvt_ts_data {
 	uint8_t debugfs_rd_reg;
 	int32_t debugfs_rd_len;
 #endif
+	struct delayed_work delay_touch_event_work;
 };
 
 struct nvt_ts_input_event {

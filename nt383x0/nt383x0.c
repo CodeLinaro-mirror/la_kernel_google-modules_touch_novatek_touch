@@ -49,6 +49,7 @@ extern void nvt_mp_proc_deinit(void);
 
 struct nvt_ts_data *ts;
 struct nvt_ts_input_event touch_event_list_head;
+static struct workqueue_struct *nvt_touch_event_delay_wq;
 #if BOOT_UPDATE_FIRMWARE
 static struct workqueue_struct *nvt_fwu_wq;
 extern void Boot_Update_Firmware(struct work_struct *work);
@@ -136,7 +137,7 @@ static void nvt_irq_enable(bool enable)
 	desc = irq_to_desc(ts->client->irq);
 	NVT_LOG("enable=%d, desc->depth=%d\n", enable, desc->depth);
 }
-static void nvt_ts_release_queued_input_event(void)
+static void nvt_ts_release_queued_input_event(struct work_struct *unused)
 {
 	struct nvt_ts_input_event *event;
 	struct nvt_ts_input_event *next_event;
@@ -1566,6 +1567,14 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	}
 
 	timer_setup(&ts->stats_timer, stats_timer_func, 0);
+	INIT_DELAYED_WORK(&ts->delay_touch_event_work, nvt_ts_release_queued_input_event);
+	nvt_touch_event_delay_wq =
+		alloc_workqueue("nvt_touch_event_delay_wq", WQ_UNBOUND | WQ_MEM_RECLAIM, 1);
+	if (!nvt_touch_event_delay_wq) {
+		NVT_ERR("nvt_touch_event_delay_wq create workqueue failed\n");
+		ret = -ENOMEM;
+		goto err_create_nvt_touch_event_delay_wq_failed;
+	}
 
 	spin_lock_init(&ts->stats_lock);
 	mutex_init(&ts->lock);
@@ -1884,6 +1893,7 @@ err_input_dev_alloc_failed:
 err_chipvertrim_failed:
 	mutex_destroy(&ts->xbuf_lock);
 	mutex_destroy(&ts->lock);
+err_create_nvt_touch_event_delay_wq_failed:
 err_check_functionality_failed:
 	nvt_gpio_deconfig(ts);
 err_gpio_config_failed:
@@ -2285,7 +2295,9 @@ static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
 		case DRM_PANEL_EVENT_UNBLANK:
 			if (notification->notif_data.early_trigger) {
 				NVT_LOG("resume notification pre commit\n");
-				nvt_ts_release_queued_input_event();
+				queue_delayed_work(nvt_touch_event_delay_wq,
+						   &ts->delay_touch_event_work,
+						   msecs_to_jiffies(REPORT_DELAY_SYSTEM_OFF_MS));
 			} else {
 				NVT_LOG("resume notification post commit\n");
 				nvt_ts_display_resume(&ts->client->dev);
