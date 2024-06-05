@@ -14,11 +14,9 @@
  */
 #include <asm/unaligned.h>
 #include <linux/kernel.h>
-#include <linux/module.h>
 #include <linux/interrupt.h>
 #include <linux/irq.h>
 #include <linux/gpio.h>
-#include <linux/proc_fs.h>
 #include <linux/input/mt.h>
 #include <linux/of_gpio.h>
 #include <linux/of_irq.h>
@@ -29,6 +27,8 @@
 #include <linux/jiffies.h>
 #endif /* #if NVT_TOUCH_ESD_PROTECT */
 #include "nanohub_exports.h"
+
+#include <wear_touch_interface.h>
 
 #if NVT_TOUCH_ESD_PROTECT
 static struct delayed_work nvt_esd_check_work;
@@ -740,23 +740,28 @@ int nvt_ts_wakeup_gesture_report(uint8_t gesture_id, uint8_t *data)
 			input_mt_report_slot_state(ts->input_dev, MT_TOOL_FINGER, false);
 			input_mt_sync_frame(ts->input_dev);
 			input_sync(ts->input_dev);
+			wti_log_add_gesture(TAP_TO_WAKE, ts->timestamp);
 			break;
 		}
 		case GESTURE_SLIDE_UP:
 			NVT_LOG("Gesture : Slide UP.\n");
 			keycode = gesture_key_array[9];
+			wti_log_add_gesture(SLIDE_UP_TO_WAKE, ts->timestamp);
 			break;
 		case GESTURE_SLIDE_DOWN:
 			NVT_LOG("Gesture : Slide DOWN.\n");
 			keycode = gesture_key_array[10];
+			wti_log_add_gesture(SLIDE_DOWN_TO_WAKE, ts->timestamp);
 			break;
 		case GESTURE_SLIDE_LEFT:
 			NVT_LOG("Gesture : Slide LEFT.\n");
 			keycode = gesture_key_array[11];
+			wti_log_add_gesture(SLIDE_LEFT_TO_WAKE, ts->timestamp);
 			break;
 		case GESTURE_SLIDE_RIGHT:
 			NVT_LOG("Gesture : Slide RIGHT.\n");
 			keycode = gesture_key_array[12];
+			wti_log_add_gesture(SLIDE_RIGHT_TO_WAKE, ts->timestamp);
 			break;
 		default:
 			NVT_ERR("unknown gesture_id: %d\n", gesture_id);
@@ -1021,6 +1026,13 @@ static void report_touch_stats(void)
 			local.wakeup_gesture_count, local.unknown_gesture_count, local.ignore_count,
 			jiffies_to_msecs((long)local.last - (long)local.first),
 			jiffies_to_msecs((long)jiffies - (long)local.last));
+
+		/*
+		 * When arriving here, the motion event entry in the touchstats
+		 * ring buffer must have been closed. Close it just in case
+		 * that it is not closed yet due to missing finger up events.
+		 */
+		wti_log_close_motion();
 	}
 }
 
@@ -1218,6 +1230,9 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			NVT_ERR("unknown palm data: %hhu\n", point_data[3]);
 			nvt_handle_unknown_gesture(point_data);
 		}
+		++ts->stats.palm_count;
+
+		wti_log_add_gesture(PALM, ts->timestamp);
 		goto OUT;
 	}
 #endif
@@ -1312,6 +1327,13 @@ static irqreturn_t nvt_ts_work_func(int irq, void *data)
 			}
 			finger_cnt++;
 		}
+	}
+
+	if (finger_cnt == 0) {
+		wti_log_close_motion();
+	} else {
+		/* Support one finger motion logging for now. */
+		wti_log_add_motion(input_x, input_y, (uint8_t)finger_cnt, ts->timestamp);
 	}
 
 #if MT_PROTOCOL_B
