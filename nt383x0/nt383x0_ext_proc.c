@@ -1744,7 +1744,7 @@ ssize_t nvt_customized_dump(char *log, uint32_t max_size, uint32_t start_addr, u
 			NVT_ERR("CTP_I2C_READ failed.(%d)\n", ret);
 			return 0;
 		}
-		for (i = 0; i < read_cnt; i++)
+		for (i = 1; i <= read_cnt; i++)
 			ret += scnprintf(log + ret, max_size - ret, "%02X, ", buf[i]);
 
 		start_addr += read_cnt;
