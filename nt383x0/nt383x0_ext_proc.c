@@ -1678,8 +1678,8 @@ static ssize_t nvt_standby_store(struct device *dev, struct device_attribute *at
 		mutex_unlock(&ts->lock);
 		return -EINVAL;
 	}
-
-	nvt_update_standby_mode_locked(cmd);
+	ts->standby = cmd;
+	NVT_LOG("Set standby mode to \"%s\"\n", cmd ? "Enabled" : "Disabled");
 	mutex_unlock(&ts->lock);
 	return count;
 }
