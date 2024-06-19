@@ -199,13 +199,12 @@ struct nvt_ts_data {
 	uint8_t *xbuf;
 	struct mutex xbuf_lock;
 	bool irq_enabled;
+	bool idle_mode;
 	char trimid[NVT_TRIMID_LEN+1];
 	const char *fw_name;
 	bool standby;
 	bool gesture_by_default;
 	atomic64_t recover_cooldown;
-	int32_t power_state;
-	bool is_powerdown;
 #if IS_ENABLED(CONFIG_DEBUG_FS)
 	struct mutex debugfs_lock;
 	struct dentry *debugfs_root;
@@ -214,13 +213,6 @@ struct nvt_ts_data {
 	int32_t debugfs_rd_len;
 #endif
 	struct delayed_work delay_touch_event_work;
-};
-
-enum TOUCHSCREEN_POWER_STATE {
-	TOUCHSCREEN_NONE = 0,
-	TOUCHSCREEN_ACTIVE = 1,
-	TOUCHSCREEN_OFF = 2,
-	TOUCHSCREEN_IDLE = 3,
 };
 
 struct nvt_ts_input_event {
@@ -255,21 +247,14 @@ typedef enum {
 
 #define NVT_XBUF_LEN	(1025)
 
-//---Novatek touch firmware power mode---
-// DEEP_SLEEP_MODE: Its enter command can only be sent when display is ON.
-// POWER_DOWN_MODE: Its enter command can be sent when display is idle, OFF
-//                  or from ON to idle, but cannot be sent before display
-//                  transit from ON to OFF.
-//                  It also need to use bootloader reset command to exit this mode,
-//                  the exit command can be sent when display is ON or idle,
-//                  but not OFF.
+//---Novatek touchscreen power mode---
 typedef enum {
 	NORMAL_MODE             = 0x00,
 	DEEP_SLEEP_MODE         = 0x11,
 	POWER_DOWN_MODE         = 0x12,
 	WAKEUP_GESTURE_MODE     = 0x13,
 	TEST_MODE_2             = 0x22,
-} TOUCH_FW_POWER_MODE;
+} TOUCH_POWER_MODE;
 
 #define HANDSHAKING_HOST_READY 0xBB
 
@@ -290,8 +275,8 @@ extern int32_t nvt_set_page(uint16_t i2c_addr, uint32_t addr);
 extern int32_t nvt_chip_id_info(uint8_t proc_chip_id[]);
 extern int32_t nvt_ts_enter_power_down(void);
 extern int32_t nvt_ts_enter_sleep(void);
+extern void nvt_change_mode(uint8_t mode);
 extern void nvt_ts_touch_suprress(unsigned int latency_jiffies);
-extern int32_t nvt_update_standby_mode_locked(bool on);
 
 //---for sysfs---
 extern void nvt_touch_sysfs_deinit(void);
