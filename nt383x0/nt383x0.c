@@ -2127,13 +2127,6 @@ static int32_t nvt_ts_display_suspend(struct device *dev)
 			NVT_LOG("Enabled touch wakeup gesture by i2c commands, fw version:%02X\n",
 				ts->fw_ver);
 		}
-	} else {
-		//---write command to enter "deep sleep mode"---
-		buf[0] = EVENT_MAP_HOST_CMD;
-		buf[1] = DEEP_SLEEP_MODE;
-		CTP_I2C_WRITE(ts->client, I2C_FW_Address, buf, 2);
-
-		NVT_LOG("Enter touch deep sleep mode\n");
 	}
 
 	mutex_unlock(&ts->lock);
