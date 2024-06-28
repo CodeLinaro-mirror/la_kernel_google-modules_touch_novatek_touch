@@ -1678,8 +1678,8 @@ static ssize_t nvt_standby_store(struct device *dev, struct device_attribute *at
 		mutex_unlock(&ts->lock);
 		return -EINVAL;
 	}
-	ts->standby = cmd;
-	NVT_LOG("Set standby mode to \"%s\"\n", cmd ? "Enabled" : "Disabled");
+
+	nvt_update_standby_mode_locked(cmd);
 	mutex_unlock(&ts->lock);
 	return count;
 }
@@ -1826,6 +1826,13 @@ static ssize_t nvt_dump_data_show(struct device *dev, struct device_attribute *a
 	// Collect firmware pid
 	count += nvt_customized_dump(buf + count, PAGE_SIZE - count, ts->mmap->FW_PID_ADDR,
 				     ts->mmap->FW_PID_ADDR);
+
+	// Collect FW event config
+	if (ts->mmap->FW_EVENT_CONFIG_ADDR) {
+		count += nvt_customized_dump(buf + count, PAGE_SIZE - count,
+					     ts->mmap->FW_EVENT_CONFIG_ADDR,
+					     ts->mmap->FW_EVENT_CONFIG_ADDR);
+	}
 
 dump_exit:
 	nvt_bootloader_reset();

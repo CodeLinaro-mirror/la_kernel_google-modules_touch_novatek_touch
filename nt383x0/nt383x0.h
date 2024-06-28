@@ -277,8 +277,8 @@ extern int32_t nvt_set_page(uint16_t i2c_addr, uint32_t addr);
 extern int32_t nvt_chip_id_info(uint8_t proc_chip_id[]);
 extern int32_t nvt_ts_enter_power_down(void);
 extern int32_t nvt_ts_enter_sleep(void);
-extern void nvt_change_mode(uint8_t mode);
 extern void nvt_ts_touch_suprress(unsigned int latency_jiffies);
+extern int32_t nvt_update_standby_mode_locked(bool enable);
 
 //---for sysfs---
 extern void nvt_touch_sysfs_deinit(void);

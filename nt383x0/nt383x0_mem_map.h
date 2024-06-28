@@ -44,6 +44,7 @@ struct nvt_ts_mem_map {
 	uint32_t FW_SCAN_SWITCH_CNT_ADDR;
 	uint32_t FW_RESUME_INFO_BEGIN_ADDR;
 	uint32_t FW_RESUME_INFO_END_ADDR;
+	uint32_t FW_EVENT_CONFIG_ADDR;
 };
 
 struct nvt_ts_hw_info {
@@ -79,6 +80,7 @@ static const struct nvt_ts_mem_map NT38350_memory_map = {
 	.FW_SCAN_SWITCH_CNT_ADDR = 0x00000,
 	.FW_RESUME_INFO_BEGIN_ADDR = 0x00000,
 	.FW_RESUME_INFO_END_ADDR = 0x00000,
+	.FW_EVENT_CONFIG_ADDR = 0x00000,
 };
 
 static const struct nvt_ts_mem_map NT38360_memory_map = {
@@ -110,6 +112,7 @@ static const struct nvt_ts_mem_map NT38360_memory_map = {
 	.FW_SCAN_SWITCH_CNT_ADDR = 0x20EF6,
 	.FW_RESUME_INFO_BEGIN_ADDR = 0x20D7C,
 	.FW_RESUME_INFO_END_ADDR = 0x20D85,
+	.FW_EVENT_CONFIG_ADDR = 0x20085,
 };
 
 static struct nvt_ts_hw_info NT38350_hw_info = {

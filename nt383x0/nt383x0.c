@@ -561,6 +561,68 @@ out:
 	return ret;
 }
 
+/*******************************************************
+Description:
+	Novatek touchscreen enable/disable firmware interrupt events
+	function.
+
+return:
+	Executive outcomes. 0---success. -5---fail.
+*******************************************************/
+static int32_t nvt_control_fw_irq(bool enable)
+{
+	struct {
+		uint8_t addr;
+		uint8_t config;
+	} __packed irq_control;
+	int32_t i, retry = 5;
+	int32_t ret;
+
+	if (!ts->mmap->FW_EVENT_CONFIG_ADDR) {
+		NVT_LOG("Skip the command due to FW doesn't support control irq.\n");
+		return 0;
+	}
+
+	NVT_LOG("%s firmware event interrupt.\n", enable ? "Enable" : "Disable");
+
+	ret = nvt_set_page(I2C_FW_Address, ts->mmap->FW_EVENT_CONFIG_ADDR);
+	if (ret < 0) {
+		NVT_ERR("nvt_set_page failed (%d)\n", ret);
+		return ret;
+	}
+
+	irq_control.addr = ts->mmap->FW_EVENT_CONFIG_ADDR & 0xFF;
+	for (i = 0; i < retry; i++) {
+		// send cmd
+		irq_control.config = (uint8_t)enable;
+		ret = CTP_I2C_WRITE(ts->client, I2C_FW_Address, (uint8_t *)&irq_control,
+				    sizeof(irq_control));
+
+		msleep(20);
+
+		if (ret < 0)
+			continue;
+
+		// read cmd status to make sure FW received the command
+		irq_control.config = 0xFF;
+		ret = CTP_I2C_READ(ts->client, I2C_FW_Address, (uint8_t *)&irq_control,
+				   sizeof(irq_control));
+		if (ret < 0 || irq_control.config != (uint8_t)enable) {
+			msleep(20);
+			continue;
+		} else {
+			break;
+		}
+	}
+
+	if (unlikely(i == retry)) {
+		NVT_ERR("FW event config failed, ret=%d, cmd buf=0x%02X", ret, irq_control.config);
+		return -EIO;
+	}
+
+	return 0;
+}
+
 #if WAKEUP_GESTURE
 #define TOUCH_ID1                1
 #define TOUCH_ID10              10
@@ -1311,6 +1373,24 @@ void nvt_ts_touch_suprress(unsigned int latency_jiffies)
 {
 	atomic64_set(&ts->touch_inactive_time, jiffies_64 + latency_jiffies);
 	atomic_set(&ts->log_skipped_touch, latency_jiffies > 0);
+}
+
+/*******************************************************
+Description:
+	Novatek touchscreen enable/disable standby mode, must
+	acquire the lock before invoking this function.
+
+return:
+	Executive outcomes. 0---succeed.
+*******************************************************/
+int32_t nvt_update_standby_mode_locked(bool enable)
+{
+	NVT_LOG("%s standby mode\n", enable ? "enable" : "disable");
+
+	ts->standby = enable;
+	nvt_control_fw_irq(ts->standby);
+
+	return 0;
 }
 
 static irqreturn_t nvt_ts_nfc_irq_handler(int irq, void *data)
