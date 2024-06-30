@@ -19,6 +19,8 @@
 
 #include "nt383x0.h"
 
+#include <wear_touch_interface.h>
+
 #if NVT_TOUCH_EXT_PROC
 #define NVT_FW_VERSION "nvt_fw_version"
 #define NVT_BASELINE "nvt_baseline"
@@ -1760,6 +1762,36 @@ ssize_t nvt_dump_fw_info(char *buf, uint32_t max_size)
 	return scnprintf(buf, max_size, "fw_ver=0x%02X, PID=0x%04X\n", ts->fw_ver, ts->nvt_pid);
 }
 
+static ssize_t nvt_touchstats_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return wti_dump_touchstats(buf, PAGE_SIZE);
+}
+
+static ssize_t nvt_touchstats_store(struct device *dev, struct device_attribute *attr,
+				    const char *buf, size_t count)
+{
+	bool cmd;
+
+	NVT_LOG("Reset touchstats");
+
+	if (count > 2) {
+		NVT_ERR("input value error\n");
+		return -EINVAL;
+	}
+
+	if (kstrtobool(buf, &cmd)) {
+		NVT_ERR("kstrtobool error\n");
+		return -EINVAL;
+	}
+
+	if (!cmd)
+		wti_log_reset();
+	else
+		NVT_LOG("To reset touchstats, the value should be 0.\n");
+
+	return count;
+}
+
 static ssize_t nvt_dump_data_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	uint32_t count = 0;
@@ -1852,21 +1884,16 @@ static DEVICE_ATTR_RO(nvt_chip_wakeup);
 static DEVICE_ATTR_RO(nvt_dump_data);
 static DEVICE_ATTR_RW(nvt_touch_suppress_ms);
 static DEVICE_ATTR_RW(nvt_standby);
+static DEVICE_ATTR_RW(nvt_touchstats);
 
 static struct attribute *nvt_ts_attributes[] = {
-	&dev_attr_nvt_fw_version.attr,
-	&dev_attr_nvt_baseline.attr,
-	&dev_attr_nvt_raw.attr,
-	&dev_attr_nvt_diff.attr,
-	&dev_attr_nvt_chip_id.attr,
-	&dev_attr_nvt_chip_power_down.attr,
-	&dev_attr_nvt_chip_power_up.attr,
-	&dev_attr_nvt_chip_sleep.attr,
-	&dev_attr_nvt_chip_wakeup.attr,
-	&dev_attr_nvt_touch_suppress_ms.attr,
-	&dev_attr_nvt_standby.attr,
-	&dev_attr_nvt_dump_data.attr,
-	NULL,
+	&dev_attr_nvt_fw_version.attr,	  &dev_attr_nvt_baseline.attr,
+	&dev_attr_nvt_raw.attr,		  &dev_attr_nvt_diff.attr,
+	&dev_attr_nvt_chip_id.attr,	  &dev_attr_nvt_chip_power_down.attr,
+	&dev_attr_nvt_chip_power_up.attr, &dev_attr_nvt_chip_sleep.attr,
+	&dev_attr_nvt_chip_wakeup.attr,	  &dev_attr_nvt_touch_suppress_ms.attr,
+	&dev_attr_nvt_standby.attr,	  &dev_attr_nvt_dump_data.attr,
+	&dev_attr_nvt_touchstats.attr,	  NULL,
 };
 
 static struct attribute_group nvt_ts_attribute_group = {

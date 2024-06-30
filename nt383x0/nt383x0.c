@@ -1835,6 +1835,12 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 		goto err_input_register_device_failed;
 	}
 
+	ret = wti_touchstats_init();
+	if (ret != 0) {
+		NVT_ERR("nvt extra proc init failed. ret=%d\n", ret);
+		goto err_touchstats_init_failed;
+	}
+
 	if (gpio_is_valid(ts->nfc_gpio) && ts->nfc_active_jiffies > 0) {
 		nfc_irq = gpio_to_irq(ts->nfc_gpio);
 		ret = request_irq(nfc_irq, nvt_ts_nfc_irq_handler,
@@ -2040,9 +2046,14 @@ err_create_nvt_esd_check_wq_failed:
 	}
 err_create_nvt_fwu_wq_failed:
 #endif
+
 #if WAKEUP_GESTURE
 	device_init_wakeup(&ts->input_dev->dev, 0);
 #endif
+
+	wti_touchstats_deinit();
+err_touchstats_init_failed:
+
 	input_unregister_device(ts->input_dev);
 	ts->input_dev = NULL;
 err_input_register_device_failed:
@@ -2137,6 +2148,8 @@ static int32_t nvt_ts_remove(struct i2c_client *client)
 	nvt_irq_enable(false);
 	free_irq(client->irq, ts);
 
+	wti_touchstats_deinit();
+
 	mutex_destroy(&ts->xbuf_lock);
 	mutex_destroy(&ts->lock);
 
@@ -2167,6 +2180,8 @@ static void nvt_ts_shutdown(struct i2c_client *client)
 	NVT_LOG("Shutdown driver...\n");
 
 	nvt_irq_enable(false);
+
+	wti_touchstats_deinit();
 
 #if defined(CONFIG_DRM_PANEL)
 #if LINUX_VERSION_CODE < KERNEL_VERSION(5, 10, 0)
