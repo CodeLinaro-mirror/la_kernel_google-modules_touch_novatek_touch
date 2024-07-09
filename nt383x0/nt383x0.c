@@ -2381,6 +2381,11 @@ static void nvt_panel_notifier_callback(enum panel_event_notifier_tag tag,
 					notification->notif_data.old_fps,
 					notification->notif_data.new_fps);
 			break;
+		case DRM_PANEL_EVENT_RESET: {
+			NVT_LOG("Received Panel reset event");
+			nvt_send_key(ts->input_dev, gesture_key_array[3]);
+			break;
+		}
 		default:
 			NVT_LOG("notification serviced :%d\n",
 					notification->notif_type);
