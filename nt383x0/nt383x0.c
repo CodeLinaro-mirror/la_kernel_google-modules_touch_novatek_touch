@@ -2199,6 +2199,11 @@ static int32_t nvt_ts_display_resume(struct device *dev)
 {
 	int32_t ret;
 
+	// Release the queued events again in the display post resume
+	// to avoid queuing the events that are received during the
+	// transition from display OFF to ON.
+	nvt_ts_release_queued_input_event(NULL);
+
 	mutex_lock(&ts->lock);
 	ret = nvt_ts_display_resume_locked(dev);
 	mutex_unlock(&ts->lock);
