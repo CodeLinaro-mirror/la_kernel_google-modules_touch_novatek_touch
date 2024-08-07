@@ -22,6 +22,7 @@ struct nvt_ts_mem_map {
 	uint32_t RAW_PIPE1_ADDR;
 	uint32_t BASELINE_ADDR;
 	uint32_t BASELINE_BTN_ADDR;
+	uint32_t BASELINE_CHECK_ADDR;
 	uint32_t DIFF_PIPE0_ADDR;
 	uint32_t DIFF_PIPE1_ADDR;
 	uint32_t RAW_BTN_PIPE0_ADDR;
@@ -52,6 +53,7 @@ static const struct nvt_ts_mem_map NT38350_memory_map = {
 	.RAW_PIPE1_ADDR           = 0x20660,
 	.BASELINE_ADDR            = 0x20268,
 	.BASELINE_BTN_ADDR        = 0x20768,
+	.BASELINE_CHECK_ADDR      = 0x20286,
 	.DIFF_PIPE0_ADDR          = 0x201FC,
 	.DIFF_PIPE1_ADDR          = 0x206FC,
 	.RAW_BTN_PIPE0_ADDR       = 0x20260,
@@ -77,6 +79,7 @@ static const struct nvt_ts_mem_map NT38360_memory_map = {
 	.RAW_PIPE1_ADDR           = 0x208E0,
 	.BASELINE_ADDR            = 0x20328,
 	.BASELINE_BTN_ADDR        = 0x20328,
+	.BASELINE_CHECK_ADDR      = 0x2035A,
 	.DIFF_PIPE0_ADDR          = 0x202A8,
 	.DIFF_PIPE1_ADDR          = 0x209A8,
 	.RAW_BTN_PIPE0_ADDR       = 0x201E0,

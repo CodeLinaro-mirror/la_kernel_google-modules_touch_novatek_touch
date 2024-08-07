@@ -12,6 +12,7 @@
  * more details.
  *
  */
+#include <asm/unaligned.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/interrupt.h>
@@ -805,6 +806,24 @@ static void nvt_parse_dt(struct device *dev)
 }
 #endif
 
+static void nvt_parse_baseline_dt(struct device *dev)
+{
+	static const char fmt_str[] = "novatek,baseline-threshold-%04X";
+	/* "%04X" will be replaced by e.g. "ABCD" (same length) */
+	char prop_name[sizeof(fmt_str)];
+
+	snprintf(prop_name, sizeof(prop_name), fmt_str, ts->nvt_pid);
+
+	if (of_property_read_u16(dev->of_node, prop_name, &ts->baseline_threshold) &&
+		of_property_read_u16(dev->of_node, "novatek,baseline-threshold",
+				&ts->baseline_threshold)) {
+		NVT_ERR("Failed to get baseline-threshold, using default value\n");
+		ts->baseline_threshold = TOUCH_DEFAULT_BASELINE_THRESHOLD;
+	}
+
+	NVT_LOG("novatek,baseline-threshold=%hu\n", ts->baseline_threshold);
+}
+
 /*******************************************************
 Description:
 	Novatek touchscreen config and request gpio
@@ -948,6 +967,50 @@ static void stats_timer_func(struct timer_list *arg)
 	report_touch_stats();
 }
 
+static void nvt_try_recover_fw_locked(void)
+{
+	if (time_is_before_jiffies64((u64)atomic64_read(&ts->recover_cooldown))) {
+		NVT_LOG("Trying to recover by bootloader reset...\n");
+		nvt_bootloader_reset();
+		nvt_check_fw_reset_state(RESET_STATE_REK);
+		atomic64_set(&ts->recover_cooldown, jiffies_64 + TOUCH_RECOVER_COOLDOWN_JIFFIES);
+	} else {
+		NVT_LOG("Skip this recovery as it's still in cooldown.\n");
+	}
+}
+
+static void nvt_check_baseline_health_locked(void)
+{
+	struct {
+		uint8_t addr;
+		uint16_t value;
+	} __packed baseline_check;
+	uint16_t baseline;
+	int i;
+
+	if (!ts->idle_mode)
+		return;
+
+	// Check the baseline twice. If the value is too small both times,
+	// reset the firmware.
+	nvt_set_page(I2C_FW_Address, ts->mmap->BASELINE_CHECK_ADDR);
+	for (i = 0; i < 2; i++) {
+		baseline_check.addr = ts->mmap->BASELINE_CHECK_ADDR & 0xFF;
+		CTP_I2C_READ(ts->client, I2C_FW_Address, (uint8_t *)&baseline_check,
+			     sizeof(baseline_check));
+		baseline = le16_to_cpu(get_unaligned(&baseline_check.value));
+
+		if (baseline > ts->baseline_threshold)
+			goto out;
+	}
+
+	NVT_ERR("baseline value is abnormal (%hu), try to recover firmware\n", baseline);
+	nvt_try_recover_fw_locked();
+
+out:
+	nvt_set_page(I2C_FW_Address, ts->mmap->EVENT_BUF_BEGIN_ADDR);
+}
+
 static irqreturn_t nvt_ts_irq_func(int irq, void *data)
 {
 	unsigned long flags;
@@ -996,12 +1059,7 @@ static void nvt_handle_unknown_gesture(uint8_t *point_data)
 	nvt_dump_i2c_point_data(point_data);
 	++ts->stats.unknown_gesture_count;
 
-	if (time_is_before_jiffies64((u64)atomic64_read(&ts->recover_cooldown))) {
-		NVT_LOG("Trying to recover by bootloader reset...\n");
-		nvt_bootloader_reset();
-		nvt_check_fw_reset_state(RESET_STATE_REK);
-		atomic64_set(&ts->recover_cooldown, jiffies_64 + TOUCH_RECOVER_COOLDOWN_JIFFIES);
-	}
+	nvt_try_recover_fw_locked();
 }
 
 #define POINT_DATA_LEN 17
@@ -1598,6 +1656,7 @@ static int32_t nvt_ts_probe(struct i2c_client *client, const struct i2c_device_i
 	nvt_bootloader_reset();
 	nvt_check_fw_reset_state(RESET_STATE_INIT);
 	nvt_get_fw_info();
+	nvt_parse_baseline_dt(&client->dev);
 	ts->gesture_by_default = nvt_check_default_gesture_mode_enable();
 	//---allocate input device---
 	ts->input_dev = input_allocate_device();
@@ -2205,6 +2264,7 @@ static int32_t nvt_ts_display_resume(struct device *dev)
 	nvt_ts_release_queued_input_event(NULL);
 
 	mutex_lock(&ts->lock);
+	nvt_check_baseline_health_locked();
 	ret = nvt_ts_display_resume_locked(dev);
 	mutex_unlock(&ts->lock);
 
