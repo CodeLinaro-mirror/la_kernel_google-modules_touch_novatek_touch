@@ -89,6 +89,7 @@ extern const uint16_t touch_key_array[TOUCH_KEY_NUM];
 #endif
 #define TOUCH_FORCE_NUM 1000
 #define TOUCH_RECOVER_COOLDOWN_JIFFIES msecs_to_jiffies(60000) // 1 min
+#define TOUCH_DEFAULT_BASELINE_THRESHOLD 1200
 
 /* Enable only when module have tp reset pin and connected to host */
 #define NVT_TOUCH_SUPPORT_HW_RST 0
@@ -205,6 +206,7 @@ struct nvt_ts_data {
 	bool standby;
 	bool gesture_by_default;
 	atomic64_t recover_cooldown;
+	uint16_t baseline_threshold;
 #if IS_ENABLED(CONFIG_DEBUG_FS)
 	struct mutex debugfs_lock;
 	struct dentry *debugfs_root;
