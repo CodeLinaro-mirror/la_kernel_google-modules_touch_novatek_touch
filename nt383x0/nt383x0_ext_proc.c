@@ -1866,6 +1866,9 @@ static ssize_t nvt_dump_data_show(struct device *dev, struct device_attribute *a
 					     ts->mmap->FW_EVENT_CONFIG_ADDR);
 	}
 
+	// Collect touchstats logging data
+	count += wti_dump_touchstats(buf + count, PAGE_SIZE - count);
+
 dump_exit:
 	nvt_bootloader_reset();
 	mutex_unlock(&ts->lock);
