@@ -1790,6 +1790,27 @@ static ssize_t nvt_dump_data_show(struct device *dev, struct device_attribute *a
 				     ts->mmap->FW_HISTORY_BEGIN_ADDR,
 				     ts->mmap->FW_HISTORY_END_ADDR);
 
+	// Collect firmware backup history event
+	if (ts->mmap->FW_BACKUP_HISTORY_BEGIN_ADDR) {
+		count += nvt_customized_dump(buf + count, PAGE_SIZE - count,
+					     ts->mmap->FW_BACKUP_HISTORY_BEGIN_ADDR,
+					     ts->mmap->FW_BACKUP_HISTORY_END_ADDR);
+	}
+
+	// Collect firmware 1D to 2D scan mode switch count
+	if (ts->mmap->FW_SCAN_SWITCH_CNT_ADDR) {
+		count += nvt_customized_dump(buf + count, PAGE_SIZE - count,
+					     ts->mmap->FW_SCAN_SWITCH_CNT_ADDR,
+					     ts->mmap->FW_SCAN_SWITCH_CNT_ADDR + 1);
+	}
+
+	// Collect firmware resume information
+	if (ts->mmap->FW_RESUME_INFO_BEGIN_ADDR) {
+		count += nvt_customized_dump(buf + count, PAGE_SIZE - count,
+					     ts->mmap->FW_RESUME_INFO_BEGIN_ADDR,
+					     ts->mmap->FW_RESUME_INFO_END_ADDR);
+	}
+
 	// Collect event buffer
 	count += nvt_customized_dump(buf + count, PAGE_SIZE - count, ts->mmap->EVENT_BUF_BEGIN_ADDR,
 				     ts->mmap->EVENT_BUF_END_ADDR);
