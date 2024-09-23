@@ -2802,7 +2802,7 @@ static ssize_t debugfs_i2c_read_cmd_r(struct file *file, char __user *buf, size_
 
 	ret = min(strlen(output) + 1, count);
 	if (ret <= 0) {
-		NVT_ERR("scnprintf failed, err: %d\n", ret);
+		NVT_ERR("scnprintf failed, err: %zd\n", ret);
 		ret = -EFAULT;
 		goto ERR_FREE_OUTPUT;
 	}

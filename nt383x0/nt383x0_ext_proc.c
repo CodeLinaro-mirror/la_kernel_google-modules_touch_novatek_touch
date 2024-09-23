@@ -1660,7 +1660,7 @@ static ssize_t nvt_touch_suppress_ms_store(struct device *dev, struct device_att
 static ssize_t nvt_touch_suppress_ms_show(struct device *dev, struct device_attribute *attr,
 					  char *buf)
 {
-	return scnprintf(buf, PAGE_SIZE, "%lu", atomic64_read(&ts->touch_inactive_time));
+	return scnprintf(buf, PAGE_SIZE, "%lld", atomic64_read(&ts->touch_inactive_time));
 }
 
 static ssize_t nvt_standby_store(struct device *dev, struct device_attribute *attr, const char *buf,
